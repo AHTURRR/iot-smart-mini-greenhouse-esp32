@@ -5,9 +5,26 @@
   const FETCH_TIMEOUT_MS = 1700;
   const MAX_HISTORY = 25;
 
+  // Deteksi otomatis saat dashboard dibuka langsung dari link IP ESP32 (http://<IP_ESP32>/)
+  const urlIpParam = new URLSearchParams(window.location.search).get("ip");
+  const isServedByEsp =
+    window.location.protocol === "http:" &&
+    Boolean(window.location.host) &&
+    window.location.hostname !== "localhost";
+
+  function resolveInitialIp() {
+    if (urlIpParam && urlIpParam.trim()) return urlIpParam.trim();
+    if (isServedByEsp) return window.location.host;
+    try {
+      return localStorage.getItem("gh_esp_ip") || "192.168.4.1";
+    } catch (_e) {
+      return "192.168.4.1";
+    }
+  }
+
   // State murni Live ESP32 (TIDAK ADA mode simulasi / data palsu)
   const state = {
-    espIp: localStorage.getItem("gh_esp_ip") || "192.168.4.1",
+    espIp: resolveInitialIp(),
     apIp: "192.168.4.1",
     rssi: null,
     oledActive: false,
@@ -153,6 +170,9 @@
   // =========================================================================
   function getEspBaseUrl() {
     const cleanIp = state.espIp.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    if (isServedByEsp && cleanIp === window.location.host) {
+      return ""; // Relative path langsung ke ESP32 (/api/status) tanpa CORS overhead
+    }
     return `http://${cleanIp}`;
   }
 
@@ -680,12 +700,12 @@
         state.rssi !== null && state.rssi !== 0
           ? `${state.espIp} | ${state.rssi} dBm`
           : `${state.espIp} (AP)`;
-      el.connHelperText.textContent = `Tersambung ke ${getEspBaseUrl()}/api/status (pembaruan otomatis tiap 2 detik).`;
+      el.connHelperText.textContent = `Tersambung ke http://${state.espIp}/api/status (pembaruan otomatis tiap 2 detik).`;
     } else if (state.connecting) {
       el.connectionBadge.classList.add("connecting");
       el.connectionText.textContent = "MENGHUBUNGKAN";
       el.deviceInfoText.textContent = `Memanggil ${state.espIp}...`;
-      el.connHelperText.textContent = `Mencoba membaca data dari ${getEspBaseUrl()}/api/status...`;
+      el.connHelperText.textContent = `Mencoba membaca data dari http://${state.espIp}/api/status...`;
     } else {
       el.connectionBadge.classList.add("offline");
       el.connectionText.textContent = "TERPUTUS";

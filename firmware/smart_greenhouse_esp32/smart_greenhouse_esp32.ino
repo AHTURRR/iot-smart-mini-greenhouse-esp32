@@ -32,6 +32,7 @@
 #include <Wire.h>
 #include <Preferences.h>
 #include <DHT.h>
+#include "web_dashboard_assets.h"
 
 // ============================================================================
 // 1. KONFIGURASI WI-FI JARINGAN LOKAL & ACCESS POINT FALLBACK (AP + STA)
@@ -55,10 +56,21 @@ const char* AP_PASSWORD   = "12345678"; // Minimal 8 karakter
 
 #define PIN_LDR           39   // Sensor Cahaya LDR (ADC1)
 
-// Mode A (Lengkap - Probe Tanah Kapasitif): PIN_POT_SOIL = 34, POT_INVERTED = true
-// Mode B (Darurat - Potensiometer Onboard): PIN_POT_SOIL = 35, POT_INVERTED = false
-#define PIN_POT_SOIL      35
-#define POT_INVERTED      false
+// Mode A (AKTIF - 3 Kabel Moisture Sensor di Soket Bekas PIR: 5V | 34 | GND):
+//   - Kabel VCC  -> pin 5V (atau 3V3 jika modul resistif LM393 tanpa regulator 3.3V)
+//   - Kabel AOUT -> pin 34 (GPIO 34 / ADC1_CH6 - aman dipakai saat Wi-Fi aktif)
+//   - Kabel GND  -> pin GND
+//   - Kabel Servo SG90 (GPIO 23) dicabut/tidak dipakai (ENABLE_SERVO = false)
+// Mode B (Darurat - Potensiometer Onboard): ubah PIN_POT_SOIL ke 35, POT_INVERTED false,
+//   SOIL_ADC_DRY = 0, SOIL_ADC_WET = 4095
+#define PIN_POT_SOIL      34
+#define POT_INVERTED      true
+
+// Kalibrasi ADC 12-bit (0-4095) untuk Probe Soil Moisture di GPIO 34:
+// Cek nilai "RawSoil" di Serial Monitor (115200 baud) saat probe di udara kering vs dicelup air,
+// lalu sesuaikan 2 angka di bawah ini agar persentase 0-100% presisi sesuai probe Anda.
+#define SOIL_ADC_DRY      2900 // Nilai ADC saat tanah/udara kering (0%)
+#define SOIL_ADC_WET      1200 // Nilai ADC saat tanah basah jenuh / dicelup air (100%)
 
 #define PIN_TRIG          5    // Trigger Ultrasonik HC-SR04 (Level Air Wadah)
 #define PIN_ECHO          18   // Echo Ultrasonik HC-SR04 (Level Air Wadah)
@@ -492,11 +504,11 @@ void readSensors() {
                       : map(rawLdrAdc, 0, 4095, 0, 100);
   lightPercent = constrain(mappedLight, 0, 100);
 
-  // 3) Baca Kelembapan Tanah (Probe GPIO 34 atau Potensiometer GPIO 35)
+  // 3) Baca Kelembapan Tanah (3-kabel Soil Moisture di soket PIR GPIO 34 / ADC1)
   rawSoilAdc = readAdcTrimmedMean(PIN_POT_SOIL);
   int mappedSoil = POT_INVERTED
-                      ? map(rawSoilAdc, 4095, 0, 0, 100)
-                      : map(rawSoilAdc, 0, 4095, 0, 100);
+                      ? map(rawSoilAdc, SOIL_ADC_DRY, SOIL_ADC_WET, 0, 100)
+                      : map(rawSoilAdc, SOIL_ADC_WET, SOIL_ADC_DRY, 0, 100);
   soilMoisture = constrain(mappedSoil, 0, 100);
 
   // 4) Baca Level Air Wadah via HC-SR04 (median 3 sampel, 30..180 mm -> 100..0%)
@@ -823,171 +835,8 @@ void sendStatusJson() {
 }
 
 // ============================================================================
-// 10. HALAMAN WEB RINGKAS TERTANAM DI FLASH PROGMEM (0 BYTE HEAP RAM)
+// 10. HANDLER WEB DASHBOARD LENGKAP DARI FLASH PROGMEM (100% SAMA DENGAN FOLDER)
 // ============================================================================
-static const char ROOT_HTML[] PROGMEM = R"rawliteral(
-<!DOCTYPE html>
-<html lang="id">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Penyiraman Otomatis &amp; Mini Greenhouse - ESP32</title>
-  <style>
-    :root {
-      --bg:#f2f4f0; --surf:#fafbf9; --rec:#e9ede7; --bd:#d3dad2;
-      --tx:#141916; --mut:#5d6a62; --acc:#15613e; --acctx:#f6faf7;
-      --okbg:#e8f2ec; --oktx:#15613e; --okbd:#9bc4ae;
-      --acbg:#f8f1e4; --actx:#9a5b08; --acbd:#d9b478;
-      --crbg:#faeaea; --crtx:#b52b27; --crbd:#df9b98;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg:#0e1210; --surf:#141916; --rec:#1a211d; --bd:#26302a;
-        --tx:#edf1ec; --mut:#849288; --acc:#34a86c; --acctx:#081a10;
-        --okbg:#11241a; --oktx:#4cc284; --okbd:#255a3d;
-        --acbg:#261e11; --actx:#e09c38; --acbd:#6b4e1e;
-        --crbg:#291414; --crtx:#e6605b; --crbd:#732c2a;
-      }
-    }
-    * { box-sizing:border-box; }
-    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--tx); margin: 0; padding: 14px; line-height: 1.45; }
-    .wrap { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
-    .panel { background: var(--surf); border: 1px solid var(--bd); border-radius: 4px; padding: 14px; }
-    .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-    h1 { margin: 0; font-size: 1.02rem; font-weight: 700; letter-spacing: -0.01em; }
-    .mono { font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
-    small { color: var(--mut); font-size: 0.74rem; }
-    .status { padding: 9px 12px; border-radius: 4px; font-weight: 600; font-size: 0.86rem; margin: 10px 0 12px; border: 1px solid var(--bd); border-left: 4px solid var(--mut); background: var(--rec); color: var(--tx); }
-    .status.NORMAL { background: var(--okbg); color: var(--oktx); border-color: var(--okbd); border-left-color: var(--oktx); }
-    .status.ACTIVE { background: var(--acbg); color: var(--actx); border-color: var(--acbd); border-left-color: var(--actx); }
-    .status.CRITICAL { background: var(--crbg); color: var(--crtx); border-color: var(--crbd); border-left-color: var(--crtx); }
-    .grid-top { display: grid; grid-template-columns: repeat(2, 1fr); border: 1px solid var(--bd); border-bottom: none; border-radius: 4px 4px 0 0; overflow: hidden; }
-    .grid-sub { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--bd); border-radius: 0 0 4px 4px; overflow: hidden; }
-    .metric { background: var(--surf); padding: 10px 12px; border-right: 1px solid var(--bd); }
-    .metric:last-child { border-right: none; }
-    .label { font-size: 0.7rem; color: var(--mut); }
-    .val { font-size: 1.45rem; font-weight: 700; margin-top: 3px; }
-    .grid-sub .val { font-size: 1.15rem; }
-    .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-    button { cursor: pointer; border: 1px solid var(--bd); border-radius: 4px; padding: 8px 11px; font-size: 0.78rem; font-weight: 600; background: var(--rec); color: var(--tx); }
-    button.on { background: var(--acc); border-color: var(--acc); color: var(--acctx); }
-    button:disabled, input:disabled { opacity: 0.45; cursor: not-allowed; }
-    input { padding: 6px 8px; border-radius: 4px; border: 1px solid var(--bd); background: var(--bg); color: var(--tx); font-family: ui-monospace, Consolas, monospace; font-size: 0.8rem; }
-    .th-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--bd); align-items: flex-end; }
-    .fld { display: flex; flex-direction: column; gap: 3px; }
-    .fld label { font-size: 0.7rem; color: var(--mut); }
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="panel">
-      <div class="head">
-        <h1>Penyiraman Otomatis &amp; Mini Greenhouse</h1>
-        <small id="meta" class="mono">Menunggu data ESP32...</small>
-      </div>
-      <div id="sysStatus" class="status">TIDAK ADA DATA - Menghubungkan ke ESP32...</div>
-      <div class="grid-top">
-        <div class="metric"><div class="label">Kelembapan Tanah</div><div class="val mono" id="s">-- %</div></div>
-        <div class="metric"><div class="label">Level Air Wadah (HC-SR04)</div><div class="val mono" id="tk">-- %</div></div>
-      </div>
-      <div class="grid-sub">
-        <div class="metric"><div class="label">Suhu (DHT11)</div><div class="val mono" id="t">-- &deg;C</div></div>
-        <div class="metric"><div class="label">Udara (DHT11)</div><div class="val mono" id="h">-- % RH</div></div>
-        <div class="metric"><div class="label">Cahaya (LDR)</div><div class="val mono" id="l">-- %</div></div>
-      </div>
-    </div>
-    <div class="panel">
-      <div class="head">
-        <strong>Kendali Aktuator</strong>
-        <small class="mono">Mode: <span id="mode">--</span></small>
-      </div>
-      <div class="btns">
-        <button id="bMode" onclick="toggleMode()" disabled>Ganti Mode (AUTO/MANUAL)</button>
-        <button id="bPump" onclick="toggleAct('pump')" disabled>Pompa (Relay 19)</button>
-        <button id="bGrow" onclick="toggleAct('growLight')" disabled>Grow Light (LED2)</button>
-        <button id="bFan" onclick="toggleAct('fan')" disabled>Indikator Suhu (LED4)</button>
-        <button id="bBuzz" onclick="toggleAct('buzzer')" disabled>Alarm (Buzzer 13)</button>
-      </div>
-      <form onsubmit="saveThresh(event)" class="th-form">
-        <div class="fld"><label for="thS">Tanah Min (%)</label><input id="thS" type="number" min="5" max="95" style="width:74px;" disabled></div>
-        <div class="fld"><label for="thT">Suhu Maks (&deg;C)</label><input id="thT" type="number" step="0.5" min="15" max="50" style="width:76px;" disabled></div>
-        <div class="fld"><label for="thL">Cahaya Min (%)</label><input id="thL" type="number" min="5" max="95" style="width:74px;" disabled></div>
-        <button id="bSave" type="submit" class="on" disabled>Simpan Batas</button>
-      </form>
-      <p style="margin:10px 0 0;"><small>Buka <code>web-dashboard/index.html</code> untuk grafik real-time, mirror OLED, event log, dan ekspor CSV.</small></p>
-    </div>
-  </div>
-  <script>
-    let state = null;
-    function setControlsEnabled(enabled) {
-      ['bMode','bPump','bGrow','bFan','bBuzz','thS','thT','thL','bSave'].forEach(function(id){
-        document.getElementById(id).disabled = !enabled;
-      });
-    }
-    async function load() {
-      try {
-        const r = await fetch('/api/status', { cache: 'no-store' });
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        state = await r.json();
-        setControlsEnabled(true);
-        document.getElementById('s').textContent = state.sensors.soil + ' %';
-        document.getElementById('tk').textContent = (state.sensors.tankLevel === null ? '--' : state.sensors.tankLevel) + ' %';
-        document.getElementById('t').innerHTML = (state.sensors.temperature === null ? '--' : state.sensors.temperature) + ' &deg;C';
-        document.getElementById('h').textContent = (state.sensors.humidity === null ? '--' : state.sensors.humidity) + ' % RH';
-        document.getElementById('l').textContent = state.sensors.light + ' %';
-        const st = document.getElementById('sysStatus');
-        st.textContent = state.systemStatus;
-        st.className = 'status ' + state.alertLevel;
-        document.getElementById('mode').textContent = state.mode;
-        document.getElementById('meta').textContent = state.ip + ' | AP ' + state.apIp + ' | ' + new Date().toLocaleTimeString();
-        document.getElementById('bPump').className = state.actuators.pump ? 'on' : '';
-        document.getElementById('bPump').disabled = Boolean(state.sensors.lowTankAlert);
-        document.getElementById('bGrow').className = state.actuators.growLight ? 'on' : '';
-        document.getElementById('bFan').className = state.actuators.fan ? 'on' : '';
-        document.getElementById('bBuzz').className = state.actuators.buzzer ? 'on' : '';
-        const ae = document.activeElement ? document.activeElement.id : '';
-        if (ae !== 'thT' && ae !== 'thS' && ae !== 'thL') {
-          document.getElementById('thT').value = state.thresholds.maxTemp;
-          document.getElementById('thS').value = state.thresholds.minSoil;
-          document.getElementById('thL').value = state.thresholds.minLight;
-        }
-      } catch (_e) {
-        state = null;
-        setControlsEnabled(false);
-        const st = document.getElementById('sysStatus');
-        st.textContent = 'TERPUTUS - Tidak ada data masuk dari ESP32';
-        st.className = 'status';
-        document.getElementById('meta').textContent = 'Terputus';
-      }
-    }
-    async function toggleMode() {
-      if (!state) return;
-      const next = state.mode === 'AUTO' ? 'MANUAL' : 'AUTO';
-      await fetch('/api/control?mode=' + next, { method: 'POST' });
-      load();
-    }
-    async function toggleAct(key) {
-      if (!state) return;
-      const val = !state.actuators[key];
-      await fetch('/api/control?mode=MANUAL&' + key + '=' + val, { method: 'POST' });
-      load();
-    }
-    async function saveThresh(e) {
-      e.preventDefault();
-      if (!state) return;
-      const t = document.getElementById('thT').value;
-      const s = document.getElementById('thS').value;
-      const l = document.getElementById('thL').value;
-      await fetch('/api/threshold?maxTemp=' + t + '&minSoil=' + s + '&minLight=' + l, { method: 'POST' });
-      load();
-    }
-    load();
-    setInterval(load, 2000);
-  </script>
-</body>
-</html>
-)rawliteral";
-
 void handleOptions() {
   sendCorsHeaders();
   server.send(204);
@@ -995,7 +844,20 @@ void handleOptions() {
 
 void handleRoot() {
   sendCorsHeaders();
-  server.send_P(200, "text/html", ROOT_HTML);
+  server.sendHeader("Cache-Control", "no-cache");
+  server.send_P(200, "text/html; charset=utf-8", DASHBOARD_HTML);
+}
+
+void handleStyleCss() {
+  sendCorsHeaders();
+  server.sendHeader("Cache-Control", "public, max-age=3600");
+  server.send_P(200, "text/css; charset=utf-8", DASHBOARD_CSS);
+}
+
+void handleAppJs() {
+  sendCorsHeaders();
+  server.sendHeader("Cache-Control", "public, max-age=3600");
+  server.send_P(200, "application/javascript; charset=utf-8", DASHBOARD_JS);
 }
 
 void handleApiStatus() {
@@ -1146,7 +1008,9 @@ void setup() {
   pinMode(PIN_TRIG, OUTPUT);
   pinMode(PIN_ECHO, INPUT);
 
-  // Resolusi & atenuasi ADC1 penuh (0 - 3.3V) untuk akurasi LDR & Soil/Potensiometer
+  // Resolusi & atenuasi ADC1 penuh (0 - 3.3V) untuk akurasi LDR (39) & Moisture Sensor (34)
+  pinMode(PIN_LDR, INPUT);
+  pinMode(PIN_POT_SOIL, INPUT);
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_LDR, ADC_11db);
   analogSetPinAttenuation(PIN_POT_SOIL, ADC_11db);
@@ -1158,8 +1022,11 @@ void setup() {
   // Koneksi ke Wi-Fi lokal + aktifkan Access Point fallback
   connectToWiFi();
 
-  // Daftarkan routing Web Server & REST API
+  // Daftarkan routing Web Server & REST API (Dashboard 100% sama dengan folder web-dashboard)
   server.on("/", HTTP_GET, handleRoot);
+  server.on("/index.html", HTTP_GET, handleRoot);
+  server.on("/style.css", HTTP_GET, handleStyleCss);
+  server.on("/app.js", HTTP_GET, handleAppJs);
   server.on("/api/status", HTTP_GET, handleApiStatus);
   server.on("/api/status", HTTP_OPTIONS, handleOptions);
   server.on("/api/control", HTTP_POST, handleApiControl);
@@ -1219,9 +1086,10 @@ void loop() {
     }
 
     Serial.printf(
-      "[SENSOR] Tanah(G%d):%d%% | Air:%s | Suhu:%s | RH:%s | Cahaya:%d%% | Heap:%uB | Mode:%s | %s\n",
+      "[SENSOR] Tanah(G%d):%d%% (Raw:%d) | Air:%s | Suhu:%s | RH:%s | Cahaya:%d%% | Heap:%uB | Mode:%s | %s\n",
       PIN_POT_SOIL,
       soilMoisture,
+      rawSoilAdc,
       tankBuf,
       tempBuf,
       humBuf,
