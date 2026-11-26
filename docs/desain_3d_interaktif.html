@@ -1,0 +1,377 @@
+﻿<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Desain 3D Rangkaian IoT - Penyiraman Tanaman Otomatis (PRD v2.0)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #0b131e; color: #f1f5f9; }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 14px; display: grid; grid-template-columns: 1.6fr 1fr; gap: 14px; }
+  h1 { grid-column: 1 / -1; margin: 0; font-size: 1.25rem; }
+  h1 small { display: block; font-weight: 400; color: #94a3b8; font-size: .82rem; margin-top: 3px; }
+  .card { background: #111c2b; border: 1px solid #25364d; border-radius: 12px; padding: 12px; }
+  canvas { width: 100%; height: 560px; display: block; background: linear-gradient(#cfe8ff, #eaf4ff 55%, #b9d7a5 55%); border-radius: 10px; cursor: grab; touch-action: none; }
+  canvas.skema { background: linear-gradient(#eef2f7, #dfe6ee); }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  button { background: #172538; color: #f1f5f9; border: 1px solid #25364d; border-radius: 8px; padding: 8px 12px; font-weight: 600; cursor: pointer; font-size: .8rem; }
+  button.on { background: rgba(34,197,94,.2); border-color: #22c55e; color: #4ade80; }
+  .list button { display: block; width: 100%; text-align: left; margin-bottom: 6px; }
+  .list button.sel { border-color: #38bdf8; background: #1d3048; }
+  .detail h2 { margin: 0 0 8px; font-size: 1rem; color: #4ade80; }
+  .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .cmp div { background: #172538; border-radius: 8px; padding: 8px 10px; font-size: .8rem; line-height: 1.45; }
+  .cmp b { display: block; font-size: .72rem; margin-bottom: 3px; }
+  .lab b { color: #fbbf24; } .fld b { color: #4ade80; }
+  .hint { font-size: .75rem; color: #94a3b8; margin-top: 8px; }
+  .viewsw { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; }
+  #state { font-size: .78rem; color: #cbd5e1; margin-top: 8px; }
+  body.hq { background: #fff; overflow: hidden; }
+  body.hq .wrap { display: block; max-width: none; padding: 0; }
+  body.hq h1, body.hq .bar, body.hq .hint, body.hq .viewsw, body.hq #state, body.hq .card + .card { display: none; }
+  body.hq .card { border: 0; padding: 0; border-radius: 0; background: #fff; }
+  body.hq canvas { width: 1600px; height: 1000px; border-radius: 0; }
+  @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } canvas { height: 420px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Desain 3D Rangkaian Perangkat IoT: Penyiraman Tanaman Otomatis (PRD v2.0)
+    <small>Seret untuk memutar &bull; Scroll / cubit untuk zoom &bull; Klik nomor pada model atau daftar &bull; Tanpa servo</small></h1>
+  <div class="viewsw">
+    <button id="vRg" class="on">1. Rangkaian Utuh (Mode A)</button>
+    <button id="vSk">2. Skema Pin-ke-Pin Breadboard</button>
+    <button id="vMb">3. Mode B Darurat (0 Belanja)</button>
+  </div>
+
+  <div class="card">
+    <canvas id="cv"></canvas>
+    <div class="bar" id="tcBar">
+      <button data-tc="normal" class="on">Normal Ideal</button>
+      <button data-tc="dry">TC-04 Tanah Kering: Menyiram</button>
+      <button data-tc="empty">TC-05 Air Habis: Cut-Off + Alarm</button>
+      <button data-tc="dark">TC-06 Gelap: Grow Light</button>
+      <button data-tc="hot">TC-07 Suhu Tinggi: LED4 + Kritis</button>
+    </div>
+    <div class="bar"><button id="bRot" class="on">Auto-Rotate</button><button id="bReset">Reset Kamera</button></div>
+    <div id="state"></div>
+    <div class="hint">Logika mengikuti PRD v2.0 (FR-02). Ilustrasi konsep 3D, bukan gambar teknik CAD berskala.</div>
+  </div>
+
+  <div class="card">
+    <div class="list" id="list"></div>
+    <div class="detail" id="detail"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const q = new URLSearchParams(location.search);
+  const HQ = q.get("hq") === "1";
+  if (HQ) document.body.classList.add("hq");
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+  const V = q.get("view");
+  const S = { view: V === "skema" || V === "mode_b" ? V : "rangkaian", yaw: 0.45, pitch: 0.42, zoom: 0.65, rot: !HQ, sel: null, t: 0,
+              soil: 65, tank: 85, temp: 28, light: 75, freeze: false, tc: "normal" };
+  const PRESETS = { normal: [65, 85, 28, 75], dry: [28, 80, 28, 75], empty: [28, 10, 28, 75], dark: [65, 85, 28, 20], hot: [65, 85, 33, 75] };
+  function applyPreset(k) { const p = PRESETS[k] || PRESETS.normal; S.tc = k; [S.soil, S.tank, S.temp, S.light] = p;
+    document.querySelectorAll("#tcBar button").forEach(b => b.classList.toggle("on", b.dataset.tc === k)); }
+  function logic() {
+    const dry = S.soil < 40, low = S.tank < 15, hot = S.temp > 31, dark = S.light < 35, severe = S.temp >= 33;
+    const A = { pump: dry && !low, grow: dark, hot, buzzer: (dry && low) || severe || (hot && dry) };
+    A.status = A.buzzer ? "KRITIS" : (A.pump || A.grow || hot ? "AKTIF" : "NORMAL");
+    A.text = (dry && low) ? "KRITIS - Tanah Kering & Air Habis" : (severe || (hot && dry)) ? "KRITIS - Suhu Panas" : (dry && dark) ? "MENYIRAM & GROW LIGHT AKTIF" : dry ? "MENYIRAM - Tanah Kering" : hot ? "SUHU TINGGI - Peringatan Aktif" : dark ? "GROW LIGHT AKTIF - Cahaya Kurang" : "NORMAL - Tanaman Terpantau Baik";
+    return A;
+  }
+
+  const P = (id, name, pin, fld, why, p) => ({ id, name, pin, fld, why, p });
+  const RG = [
+    P("board", "Trainer Kit ESP32 DevKitC V4", "USB 5V; OLED 21/22; LDR 39; LED 4/2/26/27; Button 33/25/14/12", "Otak sistem: baca sensor tiap 2 detik, logika AUTO/MANUAL, web server.", "Servo tidak dipasang.", [-4.7, 0.75, 0.2]),
+    P("relay", "Relay 5V + terminal COM/NO", "GPIO 19; LED3 hijau GPIO 26", "Saklar pompa. 5V ke COM, NO ke pompa (+).", "Arus pompa tidak lewat GPIO.", [-5.0, 0.9, -1.3]),
+    P("bb", "Breadboard + kabel jumper", "Rel 3.3V, 5V, GND bersama", "Pusat percabangan daya dan sinyal ke area tanaman.", "Mudah dibongkar pasang.", [-1.0, 0.5, 0.0]),
+    P("grow", "Grow light + resistor 220 ohm", "GPIO 2 ke 220 ohm ke LED; LED2 onboard", "Menyala saat cahaya < 35%.", "Resistor wajib agar LED aman.", [0.6, 1.6, -0.3]),
+    P("dht", "Sensor DHT11", "GPIO 32 (VCC 3.3V, GND)", "Suhu dan kelembapan udara di dekat daun.", "Suhu > 31 C menyalakan LED4.", [2.4, 2.1, 0.5]),
+    P("soil", "Probe soil moisture kapasitif", "GPIO 34 (VCC 3.3V, GND, AOUT)", "Kelembapan tanah pot; < 40% memicu penyiraman.", "Set PIN_POT_SOIL 34, POT_INVERTED true.", [4.0, 1.55, -0.65]),
+    P("pot", "Pot tanaman kecil", "Objek yang dipantau", "Tanaman uji nyata. Daun menguning saat tanah kering.", "Objek nyata untuk demo.", [3.4, 2.1, -0.7]),
+    P("cup", "Gelas air + pompa celup mini 5V", "Relay COM/NO (GPIO 19), 5V", "Sumber air; pompa menyiram lewat selang.", "Pompa dikunci jika air < 15%.", [6.3, 0.7, 0.7]),
+    P("sonar", "Sensor level air HC-SR04", "Trig GPIO 5, Echo GPIO 18 (5V, GND)", "Mengukur level air gelas (15-20 cm).", "Air < 15% memicu cut-off + alarm.", [5.6, 1.75, 0.25]),
+    P("phone", "HP / laptop (web dashboard)", "Wi-Fi lokal, 192.168.4.1", "Memantau dan mengontrol tanpa internet.", "Mode WIFI_AP_STA.", [-1.3, 1.9, 2.55]),
+  ];
+  const MB = [
+    P("board", "Trainer Kit ESP32 DevKitC V4", "USB 5V; OLED 21/22; LDR 39; LED 4/2/26/27", "Otak sistem, sama seperti Mode A.", "Tanpa belanja alat.", [-4.7, 0.75, 0.2]),
+    P("knob", "Potensiometer (pengganti sensor tanah)", "GPIO 35 (ADC1)", "Putar untuk mensimulasikan kelembapan tanah 0-100%.", "Alat sudah ada di board.", [-6.0, 0.75, -1.0]),
+    P("relay", "Relay klik + LED3 (pengganti pompa)", "GPIO 19; LED3 GPIO 26", "Bunyi klik dan LED3 menandai pompa aktif.", "Tanpa pompa fisik.", [-5.0, 0.9, -1.3]),
+    P("bb", "Breadboard + kabel jumper", "Rel 3.3V, 5V, GND bersama", "Memperpanjang DHT11 dan HC-SR04.", "Hanya jumper.", [-1.0, 0.5, 0.0]),
+    P("dht", "Sensor DHT11", "GPIO 32 (VCC 3.3V, GND)", "Suhu dan kelembapan udara di dekat daun.", "Tetap nyata.", [2.4, 2.1, 0.5]),
+    P("pot", "Pot tanaman kecil", "Objek yang dipantau", "Objek uji nyata untuk suhu dan cahaya.", "Boleh ditambah probe nanti.", [3.4, 2.1, -0.7]),
+    P("cup", "Gelas air (tanpa pompa)", "Level air nyata", "Tuang atau kuras air untuk mengubah level.", "HC-SR04 membaca air nyata.", [6.3, 0.7, 0.7]),
+    P("sonar", "Sensor level air HC-SR04", "Trig GPIO 5, Echo GPIO 18 (5V, GND)", "Level air gelas, cut-off < 15%.", "Fitur proteksi tetap bisa didemokan.", [5.6, 1.75, 0.25]),
+    P("phone", "HP / laptop (web dashboard)", "Wi-Fi lokal, 192.168.4.1", "Memantau dan mengontrol tanpa internet.", "Mode WIFI_AP_STA.", [-1.3, 1.9, 2.55]),
+  ];
+  const SK = [
+    P("hdr", "Header pin Trainer Kit + terminal relay", "3V3, 5V, GND, GPIO 32/34/5/18/2/19", "Setiap pin disambung ke breadboard dengan jumper.", "Tanpa solder.", [-3.3, 0.5, 0.0]),
+    P("bb", "Breadboard distribusi", "Rel 3.3V, 5V, GND", "Rel merah 3.3V, oranye 5V, hitam GND bersama.", "GND wajib bersama.", [-0.3, 0.35, 0.0]),
+    P("dht", "DHT11", "VCC 3.3V, GND, DATA ke GPIO 32", "3 jumper: merah, hitam, hijau.", "Suhu dan RH.", [4.45, 0.3, -2.2]),
+    P("soil", "Probe soil moisture", "VCC 3.3V, GND, AOUT ke GPIO 34", "3 jumper: merah, hitam, hijau.", "Ubah PIN_POT_SOIL ke 34.", [5.2, 0.2, -1.1]),
+    P("sonar", "HC-SR04", "VCC 5V, GND, Trig GPIO 5, Echo GPIO 18", "4 jumper: oranye, hitam, 2 hijau.", "Level air.", [5.05, 0.3, 0.0]),
+    P("pump", "Pompa mini 5V via relay", "5V ke COM, NO ke pompa (+), pompa (-) ke GND", "Kabel biru dari terminal relay; hitam ke GND.", "Satukan GND bila daya terpisah.", [4.7, 0.3, 1.1]),
+    P("led", "Grow light tambahan", "GPIO 2 ke 220 ohm ke LED (+), LED (-) ke GND", "LED dengan resistor pembatas.", "Tanpa resistor LED bisa rusak.", [4.8, 0.25, 2.2]),
+  ];
+  const parts = () => (S.view === "skema" ? SK : S.view === "mode_b" ? MB : RG);
+
+  const list = document.getElementById("list"), detail = document.getElementById("detail");
+  function buildList() {
+    list.innerHTML = "";
+    parts().forEach((p, i) => { const b = document.createElement("button"); b.textContent = (i + 1) + ". " + p.name; b.onclick = () => select(p.id); b.dataset.id = p.id; list.appendChild(b); });
+  }
+  function select(id) {
+    S.sel = id; const p = parts().find(x => x.id === id) || parts()[0];
+    list.querySelectorAll("button").forEach(b => b.classList.toggle("sel", b.dataset.id === p.id));
+    detail.innerHTML = `<h2>${p.name}</h2><div class="cmp"><div class="lab"><b>PIN / SAMBUNGAN</b>${p.pin}</div><div class="fld"><b>FUNGSI (PRD v2.0)</b>${p.fld}</div></div><div class="hint">${p.why}</div>`;
+  }
+  function setView(v) {
+    S.view = v; buildList(); select(parts()[0].id);
+    ["Rg:rangkaian", "Sk:skema", "Mb:mode_b"].forEach(s => { const [i, n] = s.split(":"); document.getElementById("v" + i).classList.toggle("on", v === n); });
+    document.getElementById("tcBar").style.display = v === "skema" ? "none" : "flex";
+    cv.classList.toggle("skema", v === "skema");
+    if (v === "skema") { S.yaw = 0.12; S.pitch = 0.5; S.zoom = HQ ? 0.92 : 0.7; } else { S.yaw = 0.42; S.pitch = 0.42; S.zoom = HQ ? 0.82 : 0.65; }
+  }
+
+  function resize() { const r = cv.getBoundingClientRect(), d = HQ ? 1 : (devicePixelRatio || 1); cv.width = r.width * d; cv.height = r.height * d; }
+  addEventListener("resize", resize);
+
+  const DPR = () => (HQ ? 1.6 : (devicePixelRatio || 1));
+  function proj(x, y, z) {
+    const cy = Math.cos(S.yaw), sy = Math.sin(S.yaw), cp = Math.cos(S.pitch), sp = Math.sin(S.pitch);
+    const X = x * cy - z * sy, Z = x * sy + z * cy;
+    const Y = y * cp - Z * sp, Z2 = y * sp + Z * cp;
+    const f = 7 / (7 + Z2 * 0.35 + 3), sc = Math.min(cv.width, cv.height * 1.5) / 12 * S.zoom * f * 1.35 * (HQ ? 0.72 : 1);
+    const cx = cv.width * (HQ ? 0.355 : 0.5);
+    return [cx + X * sc, cv.height * 0.62 - Y * sc, Z2];
+  }
+  function shade(c, k) {
+    if (c[0] !== "#") return c;
+    const n = parseInt(c.slice(1), 16), cl = v => Math.max(0, Math.min(255, Math.round(v * k)));
+    return `rgb(${cl(n >> 16)},${cl((n >> 8) & 255)},${cl(n & 255)})`;
+  }
+  function poly(pts, fill, stroke, alpha) {
+    ctx.globalAlpha = alpha == null ? 1 : alpha; ctx.beginPath();
+    pts.forEach((p, i) => { const [x, y] = proj(...p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.closePath(); if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.2 * (HQ ? 1.4 : 1); ctx.stroke(); } ctx.globalAlpha = 1;
+  }
+  function box(x0, y0, z0, x1, y1, z1, c, a) {
+    const f = [
+      [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0]], [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]],
+      [[x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0]], [[x1,y0,z0],[x1,y0,z1],[x1,y1,z1],[x1,y1,z0]],
+      [[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]], [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]],
+    ];
+    const k = [0.75, 0.95, 0.8, 0.65, 1.15, 0.55];
+    f.map((p, i) => ({ p, i, z: p.reduce((s, v) => s + proj(...v)[2], 0) / 4 })).sort((a, b) => b.z - a.z).forEach(o => poly(o.p, shade(c, k[o.i]), "rgba(0,0,0,.35)", a));
+  }
+  function cyl(cx, cz, r, h, c, fillLevel, y0) {
+    y0 = y0 || 0; const n = 22, top = [], bot = [];
+    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; top.push([cx + Math.cos(a) * r, y0 + h, cz + Math.sin(a) * r]); bot.push([cx + Math.cos(a) * r, y0, cz + Math.sin(a) * r]); }
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; poly([bot[i], bot[j], top[j], top[i]], shade(c, 0.7 + 0.3 * Math.cos(i / n * 6.28)), "rgba(0,0,0,.12)", 0.9); }
+    if (fillLevel != null) { const wh = y0 + h * fillLevel, w = []; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; w.push([cx + Math.cos(a) * (r * .96), wh, cz + Math.sin(a) * (r * .96)]); } poly(w, "rgba(56,189,248,.85)", null); }
+    poly(top, shade(c, 1.15), "rgba(0,0,0,.35)", .95);
+  }
+  function disc(cx, y, cz, r, c) { const w = []; for (let i = 0; i < 22; i++) { const a = i / 22 * Math.PI * 2; w.push([cx + Math.cos(a) * r, y, cz + Math.sin(a) * r]); } poly(w, c, null); }
+  function dot(p, c, r) { const [x, y] = proj(...p); ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r * S.zoom * (HQ ? 1.4 : 1), 0, 7); ctx.fill(); }
+  function line(pts, c, w, dash) {
+    ctx.strokeStyle = c; ctx.lineWidth = w * (HQ ? 1.4 : 1); ctx.setLineDash(dash || []); ctx.lineJoin = "round"; ctx.beginPath();
+    pts.forEach((p, i) => { const [x, y] = proj(...p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); ctx.setLineDash([]);
+  }
+  function text(p, t, size, color, align) {
+    const [x, y] = proj(...p); ctx.fillStyle = color || "#0f172a"; ctx.font = `600 ${size * DPR() / 1.4}px Segoe UI`; ctx.textAlign = align || "center"; ctx.fillText(t, x, y);
+  }
+  function pill(p, t) {
+    const [x, y] = proj(...p), fs = 12 * DPR() / 1.4; ctx.font = `700 ${fs}px Segoe UI`; const w = ctx.measureText(t).width + 18, h = fs + 12;
+    ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 1; ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2); else ctx.rect(x - w / 2, y - h / 2, w, h);
+    ctx.fill(); ctx.stroke(); ctx.fillStyle = "#0f172a"; ctx.textAlign = "center"; ctx.fillText(t, x, y + fs * 0.35);
+  }
+  function glow(p, color, r) {
+    const [gx, gy] = proj(...p), rr = r * S.zoom * (HQ ? 1.4 : 1); const g = ctx.createRadialGradient(gx, gy, 2, gx, gy, rr);
+    g.addColorStop(0, color); g.addColorStop(1, "rgba(255,255,255,0)"); ctx.fillStyle = g; ctx.fillRect(gx - rr, gy - rr, rr * 2, rr * 2);
+  }
+  const C = { r: "#ef4444", o: "#f97316", k: "#111827", g: "#22c55e", b: "#3b82f6" };
+  function wire(a, b, c, lift) { const l = lift == null ? 0.5 : lift; line([a, [a[0] + 0.3, a[1] + l, a[2]], [b[0] - 0.3, b[1] + l, b[2]], b], c, 2.6); }
+  function drawObjects(items) { items.map(o => ({ o, z: proj(...o.c)[2] })).sort((a, b) => b.z - a.z).forEach(it => it.o.f()); }
+
+  function drawBoard(A, mb) {
+    box(-6.5, 0, -1.8, -2.7, 0.12, 1.8, "#1f2937");
+    box(-5.3, 0.12, -0.5, -4.1, 0.2, 0.9, "#0f172a"); box(-5.1, 0.2, -0.3, -4.3, 0.3, 0.45, "#cbd5e1"); box(-5.3, 0.2, 0.5, -4.1, 0.22, 0.88, "#334155");
+    box(-5.1, 0.12, 1.5, -4.5, 0.32, 1.8, "#94a3b8");
+    box(-3.9, 0.12, -1.6, -3.0, 0.2, -0.7, "#1e3a8a"); box(-3.8, 0.2, -1.5, -3.1, 0.22, -0.8, "#0b1220");
+    [-1.4, -1.25, -1.1, -0.95].forEach((z, i) => line([[-3.75, 0.23, z], [-3.15 - i * 0.1, 0.23, z]], "#22d3ee", 2));
+    cyl(-5.95, -1.0, 0.32, 0.3, "#111827", null, 0.12); disc(-5.95, 0.42, -1.0, 0.2, "#e2e8f0");
+    const ang = (S.soil / 100) * Math.PI * 1.5 - Math.PI * 0.75; line([[-5.95, 0.43, -1.0], [-5.95 + Math.sin(ang) * 0.18, 0.43, -1.0 - Math.cos(ang) * 0.18]], "#111827", 2);
+    if (mb) glow([-5.95, 0.45, -1.0], "rgba(249,115,22,.55)", 60);
+    box(-5.5, 0.12, -1.7, -4.6, 0.55, -0.9, "#1d4ed8"); box(-4.5, 0.12, -1.7, -3.95, 0.4, -1.25, "#16a34a");
+    dot([-4.4, 0.45, -1.5], "#e2e8f0", 4); dot([-4.1, 0.45, -1.5], "#e2e8f0", 4);
+    box(-6.3, 0.12, -0.2, -6.0, 0.18, 0.0, "#fbbf24");
+    cyl(-6.0, 1.2, 0.28, 0.3, "#111827", null, 0.12);
+    const L = [A.buzzer, A.grow, A.pump, A.hot], base = [["#ef4444", "#7f1d1d"], ["#facc15", "#713f12"], ["#22c55e", "#14532d"], ["#3b82f6", "#1e3a8a"]];
+    L.forEach((on, i) => { dot([-3.9 + i * 0.3, 0.24, 0.95], on ? base[i][0] : base[i][1], 7); if (on) glow([-3.9 + i * 0.3, 0.3, 0.95], base[i][0] + "99", 28); });
+    ["#ef4444", "#facc15", "#22c55e", "#3b82f6"].forEach((c, i) => dot([-3.9 + i * 0.3, 0.22, 1.4], c, 8));
+  }
+
+  function drawPlantArea(A, mb) {
+    const dry = S.soil < 40;
+    drawObjects([
+      { c: [3.4, 0, -0.7], f: () => {
+        cyl(3.4, -0.7, 0.65, 0.85, "#b45309"); disc(3.4, 0.85, -0.7, 0.6, "#3f2a1d");
+        line([[3.4, 0.85, -0.7], [3.4, 1.6, -0.7]], "#15803d", 4);
+        const c1 = dry ? "#ca8a04" : "#22c55e", c2 = dry ? "#a16207" : "#16a34a";
+        [[3.2, 1.5], [3.6, 1.55], [3.4, 1.8], [3.25, 1.3], [3.6, 1.3]].forEach(([x, y]) => { dot([x, y, -0.7], c1, 12); dot([x + 0.05, y - 0.05, -0.65], c2, 8); });
+        if (!mb) { box(3.85, 0.35, -0.8, 3.95, 1.15, -0.5, "#0f766e"); box(3.8, 1.15, -0.85, 4.0, 1.35, -0.45, "#16a34a"); }
+        if (A.pump && !mb) for (let i = 0; i < 6; i++) { const t = (S.t * 1.2 + i * 0.17) % 1; dot([3.45, 1.0 - t * 0.4, -0.65], "#38bdf8", 3); }
+        if (A.hot) glow([2.4, 1.7, 0.5], "rgba(59,130,246,.35)", 60);
+      } },
+      { c: [2.4, 0, 0.5], f: () => { line([[2.4, 0, 0.5], [2.4, 1.5, 0.5]], "#64748b", 3); box(2.25, 1.5, 0.4, 2.6, 1.85, 0.6, "#38bdf8"); } },
+      { c: [5.6, 0, 0.7], f: () => {
+        cyl(5.6, 0.7, 0.6, 1.1, "#bfdbfe", Math.max(0.02, S.tank / 100));
+        if (!mb) { box(5.4, 0.05, 0.5, 5.8, 0.3, 0.9, "#0f172a", 0.8); line([[5.4, 0.3, 0.7], [4.9, 1.4, 0.3], [3.9, 1.3, -0.5], [3.45, 0.95, -0.65]], "#38bdf8", 3); }
+        box(5.0, 1.15, 0.15, 6.2, 1.45, 0.25, "#2563eb"); dot([5.35, 1.3, 0.3], "#e5e7eb", 7); dot([5.85, 1.3, 0.3], "#e5e7eb", 7);
+      } },
+    ]);
+  }
+
+  function drawPhone(A) {
+    box(-1.8, 0, 2.5, -0.8, 1.5, 2.6, "#0f172a"); box(-1.75, 0.08, 2.6, -0.85, 1.42, 2.62, "#e2e8f0");
+    const col = A.status === "KRITIS" ? "#ef4444" : A.status === "AKTIF" ? "#f59e0b" : "#22c55e";
+    box(-1.7, 1.18, 2.62, -0.9, 1.36, 2.64, col);
+    [[S.soil, "#16a34a"], [S.tank, "#2563eb"], [Math.min(100, S.temp * 2.2), "#f97316"]].forEach(([v, c], i) => box(-1.7, 0.9 - i * 0.26, 2.62, -1.7 + 0.8 * Math.max(0.03, v / 100), 1.04 - i * 0.26, 2.64, c));
+    line([[-4.7, 0.35, 0.4], [-3.2, 1.2, 1.8], [-1.3, 1.2, 2.5]], "#06b6d4", 2.5, [6, 4]);
+    [0.25, 0.45].forEach(r => { const pts = []; for (let a = 35; a <= 145; a += 15) pts.push([-1.3 + Math.cos(a * Math.PI / 180) * r, 1.65 + Math.sin(a * Math.PI / 180) * r, 2.55]); line(pts, "#06b6d4", 2.2); });
+  }
+
+  function drawRangkaian(mb) {
+    const A = logic();
+    poly([[-6.9, 0, -3.2], [7.2, 0, -3.2], [7.2, 0, 3.4], [-6.9, 0, 3.4]], "#d2b48c", "#8b6b3e");
+    drawBoard(A, mb);
+    box(-2.2, 0, -0.8, 0.8, 0.14, 0.8, "#f1f5f9");
+    line([[-2.1, 0.15, -0.65], [0.7, 0.15, -0.65]], C.r, 2); line([[-2.1, 0.15, -0.5], [0.7, 0.15, -0.5]], C.k, 2);
+    line([[-2.1, 0.15, 0.5], [0.7, 0.15, 0.5]], C.o, 2); line([[-2.1, 0.15, 0.65], [0.7, 0.15, 0.65]], C.k, 2);
+    for (let i = 0; i < 14; i++) { dot([-2.0 + i * 0.2, 0.16, -0.15], "#cbd5e1", 2.2); dot([-2.0 + i * 0.2, 0.16, 0.15], "#cbd5e1", 2.2); }
+    if (!mb) {
+      box(-0.9, 0.14, -0.4, -0.5, 0.2, -0.3, "#d6b88a"); box(-0.05, 0.14, -0.35, 0.05, 1.2, -0.25, "#94a3b8");
+      box(-0.2, 1.15, -0.5, 1.3, 1.3, -0.1, A.grow ? "#f0abfc" : "#64748b");
+      if (A.grow) { glow([0.8, 1.1, -0.3], "rgba(244,114,182,.6)", 80); line([[1.1, 1.15, -0.3], [3.0, 0.95, -0.6]], "rgba(244,114,182,.5)", 6); }
+    }
+    drawPlantArea(A, mb);
+    drawPhone(A);
+    // jumper board -> breadboard
+    [[0.3, C.r], [0.45, C.k], [0.6, C.o], [-0.1, C.g], [0.05, C.g], [0.2, C.g]].forEach(([z, c], i) => line([[-2.8, 0.25, z - 0.2 + i * 0.05], [-2.5, 0.5 + i * 0.05, z], [-2.15, 0.2, z * 0.7]], c, 2.6));
+    // jumper breadboard -> sensor
+    wire([0.2, 0.2, -0.65], [2.4, 1.5, 0.5], C.r, 0.9); wire([0.3, 0.2, -0.5], [2.4, 1.5, 0.45], C.k, 0.8); wire([0.4, 0.2, -0.2], [2.4, 1.5, 0.55], C.g, 0.7);
+    if (!mb) { wire([0.5, 0.2, -0.65], [3.9, 1.3, -0.7], C.r, 1.3); wire([0.6, 0.2, -0.5], [3.9, 1.3, -0.65], C.k, 1.2); wire([0.7, 0.2, -0.1], [3.9, 1.3, -0.6], C.g, 1.1); }
+    wire([0.3, 0.2, 0.5], [5.2, 1.15, 0.2], C.o, 1.5); wire([0.4, 0.2, 0.65], [5.4, 1.15, 0.2], C.k, 1.4); wire([0.5, 0.2, 0.2], [5.6, 1.15, 0.2], C.g, 1.3); wire([0.6, 0.2, 0.3], [5.8, 1.15, 0.2], C.g, 1.2);
+    if (!mb) line([[-4.2, 0.4, -1.5], [-4.2, 0.1, -2.5], [5.7, 0.1, -2.5], [5.7, 0.2, 0.5]], A.pump ? "#60a5fa" : C.b, 2.6, [7, 4]);
+    pill([-4.6, 2.4, -0.5], "Trainer Kit ESP32 V4");
+    pill([-0.9, 2.45, -0.4], "Breadboard + jumper");
+    pill([4.4, 3.1, 0], mb ? "Area tanaman (Mode B)" : "Area tanaman + air");
+    pill([-1.3, 0.0, 3.25], "HP / laptop (Wi-Fi lokal)");
+    document.getElementById("state").textContent = `Tanah ${Math.round(S.soil)}% | Air ${Math.round(S.tank)}% | Suhu ${S.temp} C | Cahaya ${S.light}% | Pompa ${A.pump ? "ON" : "OFF"} | Grow ${A.grow ? "ON" : "OFF"} | LED4 ${A.hot ? "ON" : "OFF"} | Alarm ${A.buzzer ? "ON" : "OFF"} | ${A.text}`;
+  }
+
+  function drawSkema() {
+    poly([[-6.7, -0.02, -3.4], [7.2, -0.02, -3.4], [7.2, -0.02, 3.2], [-6.7, -0.02, 3.2]], "#e5e7eb", "#cbd5e1");
+    box(-6.0, 0, -2.0, -3.2, 0.15, 2.0, "#1f2937"); box(-5.3, 0.15, -0.6, -4.1, 0.3, 0.8, "#0f172a");
+    box(-5.5, 0.15, -1.9, -4.5, 0.4, -1.4, "#16a34a"); dot([-5.2, 0.45, -1.65], "#e2e8f0", 5); dot([-4.8, 0.45, -1.65], "#e2e8f0", 5);
+    box(-5.1, 0.15, 1.7, -4.5, 0.35, 2.0, "#94a3b8");
+    const pinCol = [C.r, C.o, C.k, C.g, C.g, C.g, C.g, C.g, C.b], pin = i => [-3.3, 0.4, -1.5 + i * 0.33];
+    pinCol.forEach((c, i) => dot(pin(i), c, 9));
+    line([[-5.2, 0.5, -1.65], [-5.1, 0.9, -1.2], [-4.4, 0.9, -1.0], [-3.4, 0.45, pin(1)[2]]], C.o, 2.2);
+    box(-1.8, 0, -1.4, 1.2, 0.15, 1.4, "#f8fafc");
+    line([[-1.7, 0.16, -1.25], [1.1, 0.16, -1.25]], C.r, 2.5); line([[-1.7, 0.16, -1.1], [1.1, 0.16, -1.1]], C.k, 2.5);
+    line([[-1.7, 0.16, 1.1], [1.1, 0.16, 1.1]], C.o, 2.5); line([[-1.7, 0.16, 1.25], [1.1, 0.16, 1.25]], C.k, 2.5);
+    for (let i = 0; i < 15; i++) for (let j = 0; j < 6; j++) dot([-1.6 + i * 0.19, 0.17, -0.6 + j * 0.24], "#cbd5e1", 2);
+    box(-0.4, 0.17, 0.5, 0.0, 0.25, 0.6, "#d6b88a");
+    // modul kanan
+    box(3.2, 0, -2.5, 4.0, 0.5, -1.9, "#38bdf8");
+    box(3.2, 0, -1.4, 4.8, 0.12, -0.8, "#16a34a"); box(4.4, 0.12, -1.3, 4.5, 0.3, -0.9, "#0f766e"); box(4.6, 0.12, -1.3, 4.7, 0.3, -0.9, "#0f766e");
+    box(3.2, 0, -0.3, 4.6, 0.45, 0.3, "#2563eb"); dot([3.6, 0.55, 0.0], "#e5e7eb", 8); dot([4.2, 0.55, 0.0], "#e5e7eb", 8);
+    box(3.2, 0, 0.85, 4.2, 0.45, 1.35, "#0f172a"); line([[4.2, 0.3, 1.1], [4.9, 0.4, 1.1]], "#38bdf8", 4);
+    dot([3.6, 0.3, 2.2], "#f9a8d4", 11); box(4.0, 0.0, 2.1, 4.4, 0.08, 2.3, "#d6b88a");
+    const bbL = z => [-1.8, 0.2, z], bbR = (x, z) => [x, 0.2, z];
+    [[0, -0.65, C.r, 0.6], [2, -0.5, C.k, 0.5], [1, 0.5, C.o, 0.6], [3, -0.2, C.g, 0.8], [4, -0.05, C.g, 0.7], [5, 0.1, C.g, 0.6], [6, 0.25, C.g, 0.5], [7, 0.4, C.g, 0.5]].forEach(([i, z, c, l]) => wire(pin(i), bbL(z), c, l));
+    wire(bbR(1.2, -0.65), [3.2, 0.3, -2.3], C.r, 0.5); wire(bbR(1.2, -0.5), [3.2, 0.3, -2.15], C.k, 0.7); wire(bbR(1.2, -0.2), [3.2, 0.3, -2.0], C.g, 0.9);
+    wire(bbR(1.2, -0.6), [3.2, 0.2, -1.25], C.r, 1.1); wire(bbR(1.2, -0.45), [3.2, 0.2, -1.1], C.k, 1.2); wire(bbR(1.2, -0.05), [3.2, 0.2, -0.95], C.g, 1.3);
+    wire(bbR(1.2, 0.5), [3.2, 0.3, -0.2], C.o, 0.4); wire(bbR(1.2, 0.65), [3.2, 0.3, -0.05], C.k, 0.6); wire(bbR(1.2, 0.1), [3.2, 0.3, 0.1], C.g, 0.8); wire(bbR(1.2, 0.25), [3.2, 0.3, 0.25], C.g, 1.0);
+    wire(bbR(1.2, 1.1), [3.2, 0.3, 1.0], C.k, 0.5);
+    wire(bbR(1.2, 0.4), [3.2, 0.3, 2.1], C.g, 0.9); wire(bbR(1.2, 1.25), [3.2, 0.3, 2.35], C.k, 0.7);
+    line([[-4.7, 0.45, -1.7], [-4.7, 0.6, -3.0], [3.0, 0.6, -3.0], [3.0, 0.4, 0.95], [3.2, 0.3, 0.95]], C.b, 2.6, [7, 4]);
+    pill([-4.8, 1.9, -1.6], "Trainer Kit"); pill([-0.3, 1.4, -1.9], "Breadboard"); pill([4.5, 1.4, -3.1], "Sensor & aktuator");
+  }
+
+  function legend() {
+    if (!HQ) return;
+    const ps = parts(), x0 = 1110, y0 = 70, w = 470, h = 860;
+    ctx.fillStyle = "#0f172a"; ctx.font = "700 24px Segoe UI"; ctx.textAlign = "left";
+    const title = S.view === "skema" ? "Skema 3D Pin-ke-Pin Breadboard & Jumper" : S.view === "mode_b" ? "Mode B Darurat: Tanpa Belanja Alat" : "Rangkaian Utuh IoT: Penyiraman Tanaman Otomatis";
+    ctx.fillText(title, 40, 46);
+    ctx.fillStyle = "#f8fafc"; ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 2; ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x0, y0, w, h, 14); else ctx.rect(x0, y0, w, h); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#0f172a"; ctx.font = "700 18px Segoe UI"; ctx.fillText("Keterangan komponen (PRD v2.0)", x0 + 20, y0 + 36);
+    const step = Math.min(78, (h - 80) / ps.length);
+    ps.forEach((p, i) => {
+      const y = y0 + 72 + i * step;
+      ctx.fillStyle = "#1d4ed8"; ctx.beginPath(); ctx.arc(x0 + 34, y, 14, 0, 7); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.font = "700 14px Segoe UI"; ctx.textAlign = "center"; ctx.fillText(i + 1, x0 + 34, y + 5);
+      ctx.fillStyle = "#0f172a"; ctx.font = "700 15px Segoe UI"; ctx.textAlign = "left"; ctx.fillText(p.name, x0 + 58, y - 2);
+      ctx.fillStyle = "#475569"; ctx.font = "12.5px Segoe UI"; const t = p.pin.length > 62 ? p.pin.slice(0, 60) + "..." : p.pin; ctx.fillText(t, x0 + 58, y + 17);
+    });
+    [["3.3V", C.r], ["5V", C.o], ["GND", C.k], ["Sinyal GPIO", C.g], ["Relay ke pompa", C.b]].forEach(([n, c], i) => {
+      const y = cv.height - 150 + i * 24; ctx.fillStyle = c; ctx.fillRect(40, y, 30, 6); ctx.fillStyle = "#0f172a"; ctx.font = "600 14px Segoe UI"; ctx.textAlign = "left"; ctx.fillText(n, 82, y + 7);
+    });
+    ctx.fillStyle = "#64748b"; ctx.font = "13px Segoe UI"; ctx.fillText("Ilustrasi konsep 3D berdasarkan PRD v2.0 (bukan gambar teknik CAD berskala)", 40, cv.height - 24);
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    if (HQ) { ctx.fillStyle = S.view === "skema" ? "#eef2f7" : "#e9f3ff"; ctx.fillRect(0, 0, cv.width, cv.height); }
+    if (S.view === "skema") drawSkema(); else drawRangkaian(S.view === "mode_b");
+    parts().forEach((p, i) => {
+      const [x, y] = proj(...p.p); const r = 9 * DPR() / 1.5;
+      ctx.fillStyle = S.sel === p.id ? "#38bdf8" : "rgba(15,23,42,.88)"; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.font = `700 ${10 * DPR() / 1.5}px Segoe UI`; ctx.textAlign = "center"; ctx.fillText(i + 1, x, y + 3.5 * DPR() / 1.5); p._s = [x, y];
+    });
+    legend();
+  }
+
+  let drag = false, lx = 0, ly = 0, moved = 0;
+  function loop() {
+    S.t += 0.016; if (S.rot && !drag) S.yaw += 0.003;
+    if (!S.freeze && S.view !== "skema") {
+      const A = logic();
+      if (A.pump) { S.soil = Math.min(100, S.soil + 0.04); S.tank = Math.max(5, S.tank - 0.02); }
+    }
+    draw(); requestAnimationFrame(loop);
+  }
+  cv.addEventListener("pointerdown", e => { drag = true; lx = e.clientX; ly = e.clientY; moved = 0; cv.setPointerCapture(e.pointerId); cv.style.cursor = "grabbing"; });
+  cv.addEventListener("pointermove", e => { if (!drag) return; const dx = e.clientX - lx, dy = e.clientY - ly; moved += Math.abs(dx) + Math.abs(dy); S.yaw += dx * 0.008; S.pitch = Math.max(0.05, Math.min(1.3, S.pitch + dy * 0.006)); lx = e.clientX; ly = e.clientY; });
+  cv.addEventListener("pointerup", e => {
+    drag = false; cv.style.cursor = "grab";
+    if (moved < 6) { const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1, mx = (e.clientX - r.left) * d, my = (e.clientY - r.top) * d; let best = null, bd = 28 * d; parts().forEach(p => { if (!p._s) return; const dd = Math.hypot(p._s[0] - mx, p._s[1] - my); if (dd < bd) { bd = dd; best = p.id; } }); if (best) select(best); }
+  });
+  cv.addEventListener("wheel", e => { e.preventDefault(); S.zoom = Math.max(.35, Math.min(2.4, S.zoom * (e.deltaY < 0 ? 1.08 : .93))); }, { passive: false });
+
+  const $ = id => document.getElementById(id);
+  $("vRg").onclick = () => setView("rangkaian"); $("vSk").onclick = () => setView("skema"); $("vMb").onclick = () => setView("mode_b");
+  document.querySelectorAll("#tcBar button").forEach(b => b.onclick = () => applyPreset(b.dataset.tc));
+  $("bRot").onclick = function () { S.rot = !S.rot; this.classList.toggle("on", S.rot); };
+  $("bReset").onclick = () => setView(S.view);
+
+  setView(S.view); resize();
+  applyPreset(q.get("tc") || (HQ ? "dry" : "normal"));
+  if (q.get("still")) S.rot = false;
+  if (HQ) { S.rot = false; S.freeze = true; S.sel = null; if (S.view !== "skema") { S.yaw = 0.4; S.pitch = 0.4; } }
+  if (q.get("sel")) select(q.get("sel"));
+  loop();
+})();
+</script>
+</body>
+</html>

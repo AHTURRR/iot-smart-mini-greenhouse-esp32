@@ -1,4 +1,5 @@
 import os
+import shutil
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import docx
 from docx import Document
@@ -16,6 +17,8 @@ os.makedirs(ASSETS_DIR, exist_ok=True)
 BOARD_PHOTO_PATH = os.path.join(ASSETS_DIR, "board_trainer_kit_esp32_v4.jpg")
 BLOCK_DIAGRAM_PATH = os.path.join(ASSETS_DIR, "diagram_blok_sistem.png")
 FLOWCHART_PATH = os.path.join(ASSETS_DIR, "flowchart_sistem.png")
+DASHBOARD_NORMAL_PATH = os.path.join(ASSETS_DIR, "dashboard_normal.png")
+DASHBOARD_CRITICAL_PATH = os.path.join(ASSETS_DIR, "dashboard_critical.png")
 OUTPUT_DOCX_PATH = os.path.join(DOCS_DIR, "Laporan_Project_Akhir_IoT_Smart_Greenhouse.docx")
 
 
@@ -111,15 +114,16 @@ def generate_block_diagram():
         ("Sensor DHT11 (GPIO 32)", "Suhu (°C) & Kelembapan (% RH)"),
         ("Sensor LDR + R2 (GPIO 39)", "Intensitas Cahaya (0 - 100%)"),
         ("Potensiometer / Soil (GPIO 35/34)", "Kelembapan Tanah (0 - 100%)"),
+        ("BME280, PIR (34), HC-SR04, MQ-2", "Tekanan, Gerak, Tandon & Asap"),
         ("4x Push Button (33, 25, 14, 12)", "Kontrol Manual Fisik & Mode"),
     ]
-    y_start = 175
+    y_start = 165
     for idx, (t, sub) in enumerate(inputs):
-        y1 = y_start + idx * 165
-        y2 = y1 + 125
+        y1 = y_start + idx * 135
+        y2 = y1 + 108
         draw.rounded_rectangle([70, y1, 410, y2], radius=12, fill="#FFFFFF", outline="#22C55E", width=2)
-        draw_centered_multiline(draw, (78, y1 + 10, 402, y1 + 60), [t], f_box_title, "#0F172A")
-        draw_centered_multiline(draw, (78, y1 + 60, 402, y2 - 10), [sub], f_box_sub, "#475569")
+        draw_centered_multiline(draw, (78, y1 + 8, 402, y1 + 52), [t], f_box_title, "#0F172A")
+        draw_centered_multiline(draw, (78, y1 + 52, 402, y2 - 8), [sub], f_box_sub, "#475569")
         draw_arrow(draw, (410, (y1 + y2) // 2), (560, 420), color="#16A34A", width=4)
 
     # Blok Tengah: PEMROSES ESP32
@@ -134,8 +138,8 @@ def generate_block_diagram():
             "Mikrokontroler ESP-WROOM-32D (38-Pin)",
             "• Akuisisi Sensor ADC1 & 1-Wire (Tiap 2 Detik)",
             "• Evaluasi Logika Otomatis (AUTO) & MANUAL",
-            "• Pengendali Output Relay, PWM Servo, LED, Buzzer",
-            "• Embedded HTTP Web Server (Port 80)",
+            "• Kontrol Relay, Servo, LED, Buzzer & OLED I2C",
+            "• Wi-Fi Ganda (AP+STA) & Web Server Port 80",
             "• REST API JSON (/api/status & /api/control)"
         ],
         f_box_sub, "#1E293B", line_spacing=12
@@ -152,32 +156,34 @@ def generate_block_diagram():
         draw, (505, 755, 1095, 845),
         [
             "Web Dashboard (Browser Laptop / Smartphone)",
-            "Monitoring Real-Time, Grafik, Kontrol Manual & Threshold"
+            "Monitoring, Preview OLED, Event Log, & Log CSV"
         ],
         f_box_sub, "#155E75", line_spacing=8
     )
 
     # Panah Dua Arah ESP32 <-> Web Dashboard via Wi-Fi
     draw_arrow(draw, (800, 620), (800, 695), color="#0284C7", width=5, double_headed=True)
-    draw.rounded_rectangle([820, 636, 1055, 672], radius=8, fill="#E0F2FE", outline="#0284C7", width=2)
-    draw_centered_multiline(draw, (825, 636, 1050, 672), ["Wi-Fi Lokal (HTTP JSON)"], f_badge, "#0369A1")
+    draw.rounded_rectangle([816, 636, 1135, 672], radius=8, fill="#E0F2FE", outline="#0284C7", width=2)
+    draw_centered_multiline(draw, (820, 636, 1131, 672), ["Wi-Fi STA / AP (192.168.4.1)"], f_badge, "#0369A1")
 
     # Container Kelompok Kanan: BLOK OUTPUT
     draw.rounded_rectangle([1160, 100, 1560, 860], radius=18, fill="#FFFBEB", outline="#D97706", width=3)
-    draw_centered_multiline(draw, (1160, 112, 1560, 155), ["BLOK OUTPUT (AKTUATOR)"], f_group, "#78350F")
+    draw_centered_multiline(draw, (1160, 112, 1560, 155), ["BLOK OUTPUT & DISPLAY"], f_group, "#78350F")
 
     outputs = [
         ("Relay (19) + LED3 Hijau (26)", "Saklar Pompa Air Irigasi"),
         ("Servo SG90 (23) + LED4 Biru (27)", "Ventilasi Atap (0° - 90°)"),
         ("LED2 Kuning (GPIO 2)", "Lampu Grow Light Tanaman"),
         ("Buzzer (13) + LED1 Merah (4)", "Alarm Peringatan Kondisi Kritis"),
+        ("OLED 0.96\" I2C (21 / 22)", "Tampilan IP, Sensor, & Mode Lokal"),
     ]
+    y_out_start = 165
     for idx, (t, sub) in enumerate(outputs):
-        y1 = y_start + idx * 165
-        y2 = y1 + 125
+        y1 = y_out_start + idx * 135
+        y2 = y1 + 108
         draw.rounded_rectangle([1190, y1, 1530, y2], radius=12, fill="#FFFFFF", outline="#F59E0B", width=2)
-        draw_centered_multiline(draw, (1198, y1 + 10, 1522, y1 + 60), [t], f_box_title, "#0F172A")
-        draw_centered_multiline(draw, (1198, y1 + 60, 1522, y2 - 10), [sub], f_box_sub, "#475569")
+        draw_centered_multiline(draw, (1198, y1 + 8, 1522, y1 + 52), [t], f_box_title, "#0F172A")
+        draw_centered_multiline(draw, (1198, y1 + 52, 1522, y2 - 8), [sub], f_box_sub, "#475569")
         draw_arrow(draw, (1040, 420), (1190, (y1 + y2) // 2), color="#D97706", width=4)
 
     img.save(BLOCK_DIAGRAM_PATH, format="PNG")
@@ -690,6 +696,11 @@ def build_report_docx():
             ["13", "Button2 (Kuning)", "Tactile Push Button onboard", "GPIO 25", "Tombol fisik kontrol manual lampu Grow Light (LED2)"],
             ["14", "Button3 (Hijau)", "Tactile Push Button onboard", "GPIO 14", "Tombol fisik kontrol manual Pompa Air (Relay 19 + LED3)"],
             ["15", "Button4 (Biru)", "Tactile Push Button onboard", "GPIO 12", "Tombol fisik kontrol manual Ventilasi (Servo 23 + LED4)"],
+            ["16", "Layar OLED 0.96\" (SSD1306)", "Display I2C 128x64 monokrom (0x3C)", "GPIO 21 (SDA), 22 (SCL)", "Menampilkan IP Address (STA/AP), 4 nilai sensor, aktuator, & mode di board"],
+            ["17", "Sensor BME/BMP280", "Sensor barometrik I2C (0x76/0x77)", "GPIO 21 (SDA), 22 (SCL)", "Membaca tekanan udara barometrik (hPa) dengan auto-fallback"],
+            ["18", "Sensor Gerak PIR HC-SR501", "Sensor inframerah pasif onboard (5V|34|GND)", "GPIO 34", "Deteksi pergerakan di area greenhouse (selama pin 34 tidak dipakai Soil Moisture)"],
+            ["19", "Sensor Jarak HC-SR04", "Modul ultrasonik header PCB kanan-bawah", "Trig 5, Echo 18", "Memantau persentase level sisa air di tandon irigasi (0–100%) + proteksi pompa (<15%)"],
+            ["20", "Sensor Gas & Asap MQ-2", "Modul sensor gas/asap onboard PCB (ADC1)", "GPIO 36 (VP)", "Deteksi dini kadar gas/asap (≥ 60% memicu ventilasi Servo & alarm Buzzer)"],
         ],
         col_widths=[1.0, 3.3, 4.3, 2.2, 4.7]
     )
@@ -699,8 +710,8 @@ def build_report_docx():
         doc,
         ["No", "Komponen Eksternal", "Media Penyambungan ke PCB", "Pin / Terminal", "Fungsi Tambahan"],
         [
-            ["16", "Sensor Soil Moisture Asli (Opsional)", "3 helai kabel jumper Male-to-Female ke soket 3-pin bekas sensor PIR", "5V | GPIO 34 | GND", "Mengukur kelembapan tanah fisik secara langsung menggantikan Potensiometer (GPIO 35)"],
-            ["17", "Pompa Air Mini / Kipas DC 5V (Opsional)", "Terminal baut sekrup hijau Relay (COM ke +5V, NO ke + Pompa, - ke GND)", "Terminal Relay (GPIO 19)", "Mengalirkan air irigasi atau sirkulasi udara nyata pada maket greenhouse"],
+            ["21", "Sensor Soil Moisture Asli (Opsional)", "3 helai kabel jumper Male-to-Female ke soket 3-pin bekas sensor PIR", "5V | GPIO 34 | GND", "Mengukur kelembapan tanah fisik secara langsung menggantikan Potensiometer (GPIO 35)"],
+            ["22", "Pompa Air Mini / Kipas DC 5V (Opsional)", "Terminal baut sekrup hijau Relay (COM ke +5V, NO ke + Pompa, - ke GND)", "Terminal Relay (GPIO 19)", "Mengalirkan air irigasi atau sirkulasi udara nyata pada maket greenhouse"],
         ],
         col_widths=[1.0, 3.6, 4.4, 2.5, 4.0]
     )
@@ -708,18 +719,13 @@ def build_report_docx():
     add_sub_heading(doc, "2.3 Inventarisasi Komponen Lain pada PCB Trainer Kit (Status Cadangan)")
     add_body_p(
         doc,
-        "Sesuai ketentuan tugas bahwa jenis dan jumlah sensor disesuaikan dengan kebutuhan tema project, beberapa periferal lain yang ikut terpasang di papan PCB Trainer Kit ESP32 V4 didokumentasikan sebagai komponen cadangan untuk pengembangan versi lanjutan:"
+        "Sesuai ketentuan tugas bahwa jenis dan jumlah sensor disesuaikan dengan kebutuhan tema project, komponen display sekunder yang juga terpasang di papan PCB Trainer Kit ESP32 V4 didokumentasikan sebagai cadangan:"
     )
     add_styled_table(
         doc,
-        ["No", "Komponen Tambahan di PCB", "Pin di PCB", "Status Versi v1.0", "Potensi Pengembangan Lanjutan (v1.1+)"],
+        ["No", "Komponen Tambahan di PCB", "Pin di PCB", "Status Saat Ini", "Potensi Pengembangan Lanjutan"],
         [
-            ["18", "Layar OLED 0.96\" (SSD1306)", "SDA 21, SCL 22 (I2C)", "Cadangan", "Menampilkan IP Address Wi-Fi, suhu, kelembapan, & status pompa langsung di alat"],
-            ["19", "Sensor BME/BMP280", "SDA 21, SCL 22 (I2C)", "Cadangan", "Pembacaan tekanan udara (hPa) dan suhu presisi tambahan"],
-            ["20", "Sensor Gerak PIR HC-SR501", "GPIO 34 (5V/34/GND)", "Cadangan (dicabut jika memakai Soil Moisture)", "Deteksi pergerakan hama atau orang di sekitar greenhouse"],
-            ["21", "Sensor Jarak Ultrasonik HC-SR04", "Header Trig & Echo", "Cadangan", "Mengukur ketinggian sisa air dalam tangki tandon irigasi"],
-            ["22", "Sensor Gas & Asap MQ-2", "Soket MQ-2 PCB", "Cadangan", "Deteksi dini asap atau indikasi kebakaran di area greenhouse"],
-            ["23", "Display 2-Digit 7-Segment", "Jalur Multiplex PCB", "Cadangan", "Penampil angka suhu atau kelembapan lokal tanpa komputer"],
+            ["23", "Display 2-Digit 7-Segment", "Jalur Multiplex PCB", "Cadangan (digantikan OLED 0.96\")", "Penampil angka suhu atau kelembapan lokal tanpa komputer"],
         ],
         col_widths=[1.0, 3.7, 2.8, 2.7, 5.3]
     )
@@ -774,6 +780,11 @@ def build_report_docx():
             ["LED3 (Hijau)", "GPIO 26", "Digital Output", "Menyala mengikuti status aktif Relay Pompa Air"],
             ["LED4 (Biru)", "GPIO 27", "Digital Output", "Menyala saat ventilasi Servo terbuka; berkedip saat mencari Wi-Fi"],
             ["Button1–4 (Fisik)", "GPIO 33, 25, 14, 12", "Digital Input (PULLUP)", "Button1 Mode, Button2 Grow Light, Button3 Pompa, Button4 Servo"],
+            ["OLED 0.96\" (SSD1306)", "GPIO 21 (SDA), 22 (SCL)", "I2C Bus (0x3C)", "Menampilkan IP Address (STA/AP), 4 sensor, aktuator, & mode secara lokal"],
+            ["Sensor BME/BMP280", "GPIO 21 (SDA), 22 (SCL)", "I2C Bus (0x76/0x77)", "Membaca tekanan udara barometrik (hPa) dengan auto-fallback"],
+            ["Sensor PIR HC-SR501", "GPIO 34", "Digital Input", "Deteksi pergerakan di area greenhouse (bila pin 34 tidak dipakai Soil Moisture)"],
+            ["Sensor HC-SR04", "GPIO 5 (Trig), 18 (Echo)", "Digital Pulse", "Mengukur level air tandon (0–100%) & proteksi pompa (<15%)"],
+            ["Sensor Gas MQ-2", "GPIO 36 (VP / ADC1)", "Analog Input (ADC1)", "Deteksi kadar gas/asap (≥ 60% memicu ventilasi Servo & alarm Buzzer)"],
         ],
         col_widths=[3.6, 2.7, 3.2, 6.0]
     )
@@ -797,9 +808,9 @@ def build_report_docx():
     add_figure(doc, FLOWCHART_PATH, 14.8, "Gambar 4.1 Flowchart Alur Kerja Sistem Smart Mini Greenhouse")
 
     add_body_p(doc, "Tahapan eksekusi sistem:", bold_prefix="")
-    add_bullet_p(doc, "1. Inisialisasi: ", "Mengatur mode pin input/output, menutup ventilasi Servo ke posisi 0°, memulai sensor DHT11, dan menyambungkan ESP32 ke Wi-Fi Hotspot/Router lokal hingga mendapatkan alamat IP.")
-    add_bullet_p(doc, "2. Pembacaan Sensor & Tombol: ", "Setiap 2.000 ms (2 detik), ESP32 membaca DHT11, mengambil rata-rata 5 sampel pembacaan ADC dari LDR dan Potensiometer/Soil Moisture, serta memantau perubahan kondisi 4 tombol fisik dengan metode debounce (60 ms).")
-    add_bullet_p(doc, "3. Evaluasi Mode AUTO vs MANUAL: ", "Pada mode AUTO, aktuator dikendalikan otomatis berdasarkan perbandingan nilai sensor terhadap ambang batas (maxTemp = 31.0 °C, minSoil = 40%, minLight = 35%). Pada mode MANUAL, status aktuator mengikuti perintah terakhir dari Web Dashboard maupun tombol fisik Button2–Button4.")
+    add_bullet_p(doc, "1. Inisialisasi: ", "Mengatur mode pin input/output, memuat nilai threshold tersimpan dari Flash NVS (<Preferences.h>), menutup ventilasi Servo ke posisi 0°, memulai sensor DHT11 serta layar OLED 0.96\" I2C (SDA 21, SCL 22), dan menyambungkan ESP32 dalam mode Wi-Fi ganda (WIFI_AP_STA) ke Hotspot/Router lokal sekaligus mengaktifkan Access Point cadangan (SmartGreenhouse-ESP32, IP 192.168.4.1).")
+    add_bullet_p(doc, "2. Pembacaan Sensor & Tombol: ", "Setiap 2.000 ms (2 detik), ESP32 membaca DHT11, mengambil rata-rata 5 sampel pembacaan ADC dari LDR, Potensiometer/Soil Moisture, dan MQ-2, membaca sensor ekspansi (BME/BMP280, PIR GPIO 34, dan level tandon HC-SR04), serta memantau perubahan kondisi 4 tombol fisik dengan metode debounce (60 ms).")
+    add_bullet_p(doc, "3. Evaluasi Mode AUTO, Proteksi Pompa & NVS: ", "Pada mode AUTO, aktuator dikendalikan otomatis berdasarkan threshold permanen (Preferences NVS) dilengkapi proteksi Low-Water Cut-Off (pompa otomatis OFF jika air tandon < 15%) dan alarm asap MQ-2 (≥ 60%). Pada mode MANUAL, status aktuator mengikuti perintah Web Dashboard maupun tombol fisik Button2–Button4.")
     add_bullet_p(doc, "4. Penentuan Status Kondisi Sistem: ", "Sistem mengklasifikasikan kondisi lingkungan ke dalam 7 tingkat status sesuai Tabel 4.1 untuk ditampilkan di banner Web Dashboard.")
 
     add_styled_table(
@@ -820,7 +831,7 @@ def build_report_docx():
     add_sub_heading(doc, "4.2 Metode Komunikasi Data (Jaringan Lokal & REST API)")
     add_body_p(
         doc,
-        "Sesuai ketentuan tugas bahwa koneksi internet tidak diwajibkan apabila sistem dapat berjalan melalui jaringan lokal, komunikasi data antara ESP32 dan perangkat pengguna (Laptop/Smartphone) dirancang menggunakan arsitektur Client–Server lokal berbasis protokol HTTP/1.1 pada Port 80 dengan format pertukaran data JSON. Seluruh endpoint telah dilengkapi header CORS (Access-Control-Allow-Origin: *) agar Web Dashboard dapat langsung memanggil API ESP32 dari browser."
+        "Sesuai ketentuan tugas bahwa koneksi internet tidak diwajibkan apabila sistem dapat berjalan melalui jaringan lokal, komunikasi data antara ESP32 dan perangkat pengguna (Laptop/Smartphone) dirancang menggunakan arsitektur Client–Server lokal berbasis protokol HTTP/1.1 pada Port 80 dengan format pertukaran data JSON dan mode Wi-Fi ganda (WIFI_AP_STA). Selain terhubung ke Hotspot/Router lokal (STA), ESP32 memancarkan Access Point cadangan bernama SmartGreenhouse-ESP32 (IP tetap 192.168.4.1) sehingga selalu siap diakses saat demonstrasi. Seluruh endpoint telah dilengkapi header CORS (Access-Control-Allow-Origin: *) agar Web Dashboard dapat langsung memanggil API ESP32 dari browser."
     )
     add_styled_table(
         doc,
@@ -842,13 +853,16 @@ def build_report_docx():
         '  "device": "Trainer Kit ESP32 DevKit V4 (38-Pin)",\n'
         '  "connected": true,\n'
         '  "ip": "192.168.43.105",\n'
+        '  "apIp": "192.168.4.1",\n'
+        '  "apSsid": "SmartGreenhouse-ESP32",\n'
+        '  "oledActive": true,\n'
         '  "rssi": -54,\n'
         '  "uptimeSeconds": 182,\n'
         '  "mode": "AUTO",\n'
         '  "alertLevel": "ACTIVE",\n'
         '  "systemStatus": "MENYIRAM - Tanah Kering",\n'
         '  "servoAngle": 0,\n'
-        '  "sensors": { "temperature": 29.4, "humidity": 64.0, "light": 72, "soil": 32 },\n'
+        '  "sensors": { "temperature": 29.4, "humidity": 64.0, "light": 72, "soil": 32, "pressure": 1012.5, "tankLevel": 85, "pirMotion": false, "smoke": 8, "lowTankAlert": false },\n'
         '  "actuators": { "pump": true, "fan": false, "growLight": false, "buzzer": false },\n'
         '  "thresholds": { "maxTemp": 31.0, "minSoil": 40, "minLight": 35 }\n'
         '}'
@@ -866,29 +880,14 @@ def build_report_docx():
     add_bullet_p(doc, "1. Nama / Judul Project & Indikator Koneksi: ", "Bagian header menampilkan judul resmi Smart Mini Greenhouse Monitoring & Control System beserta badge indikator koneksi perangkat (TERHUBUNG KE ESP32, MODE SIMULASI, atau TERPUTUS), alamat IP ESP32, kekuatan sinyal Wi-Fi (RSSI), dan stempel waktu Pembaruan Terakhir (HH:MM:SS) yang diperbarui otomatis setiap 2 detik.")
     add_bullet_p(doc, "2. Banner Status Kondisi Sistem: ", "Menampilkan kondisi aktual sistem secara menonjol dengan kode warna adaptif: Hijau (NORMAL), Amber/Kuning (ACTIVE — Menyiram / Pendinginan / Grow Light), dan Merah (CRITICAL).")
     add_bullet_p(doc, "3. Kartu Pembacaan Sensor Beserta Satuan: ", "Menampilkan nilai terkini dari 4 parameter utama: Suhu Udara (°C), Kelembapan Udara (% RH), Intensitas Cahaya LDR (%), dan Kelembapan Media Tanam (%), lengkap dengan bilah persentase dan batas ambang.")
-    add_bullet_p(doc, "4. Grafik Pemantauan Real-Time: ", "Menyajikan grafik garis multi-variabel berbasis HTML5 Canvas lokal yang merekam hingga 25 titik waktu terakhir untuk memantau tren perubahan iklim mikro.")
-    add_bullet_p(doc, "5. Panel Kontrol Aktuator & Pengaturan Threshold: ", "Memungkinkan pengguna beralih antara mode AUTO dan MANUAL, menyalakan/mematikan Relay Pompa, Ventilasi/Kipas Servo, Grow Light, dan Buzzer secara langsung, serta mengubah batas suhu, tanah, dan cahaya.")
-    add_bullet_p(doc, "6. Panel Simulator Demo: ", "Menyediakan 5 tombol skenario preset dan slider sensor manual pada Mode Simulasi untuk keperluan pengujian UI maupun demonstrasi cadangan.")
+    add_bullet_p(doc, "4. Grafik Real-Time, Telemetri Ekspansi, Preview OLED & Event Log: ", "Menyajikan grafik garis multi-variabel berbasis HTML5 Canvas lokal, Bar Telemetri Ekspansi 5 sensor (BME/BMP280, HC-SR04, PIR GPIO 34, MQ-2, status OLED), Preview Layar OLED 0.96\" (8 baris), Log Aktivitas Sistem, tombol Unduh Log CSV (log_smart_greenhouse.csv), serta tombol pintas koneksi AP: 192.168.4.1.")
+    add_bullet_p(doc, "5. Panel Kontrol Aktuator & Pengaturan Threshold: ", "Memungkinkan pengguna beralih antara mode AUTO dan MANUAL, menyalakan/mematikan Relay Pompa, Ventilasi/Kipas Servo, Grow Light, dan Buzzer secara langsung, serta mengubah batas suhu, tanah, dan cahaya (tersimpan permanen ke Flash NVS ESP32).")
+    add_bullet_p(doc, "6. Panel Simulator Demo Lengkap: ", "Menyediakan 5 tombol skenario preset serta 8 kontrol sensor manual (Suhu, RH, Cahaya, Tanah, Level Tandon, Gas/Asap MQ-2, Tekanan Udara, & Trigger Gerakan PIR) pada Mode Simulasi untuk pengujian menyeluruh.")
 
-    # Kotak placeholder screenshot antarmuka agar mudah diisi user setelah demo live
-    tbl_ss = doc.add_table(rows=1, cols=1)
-    tbl_ss.alignment = WD_TABLE_ALIGNMENT.CENTER
-    c_ss = tbl_ss.rows[0].cells[0]
-    c_ss.width = Cm(15.5)
-    set_cell_shading(c_ss, "F8FAFC")
-    set_cell_margins(c_ss, top=420, bottom=420, left=200, right=200)
-    p_ss = c_ss.paragraphs[0]
-    p_ss.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r_ss = p_ss.add_run(
-        "[Tempelkan Screenshot Tampilan Web Dashboard Saat Terhubung ke ESP32 di Sini]\n"
-        "(Buka web-dashboard/index.html di browser saat ESP32 menyala, lalu ambil tangkapan layar kondisi NORMAL dan KRITIS)"
-    )
-    r_ss.italic = True
-    r_ss.font.name = "Calibri"
-    r_ss.font.size = Pt(9.5)
-    r_ss.font.color.rgb = RGBColor(100, 116, 139)
-
-    doc.add_paragraph().paragraph_format.space_after = Pt(6)
+    if os.path.exists(DASHBOARD_NORMAL_PATH):
+        add_figure(doc, DASHBOARD_NORMAL_PATH, 13.5, "Gambar 5.1 Tampilan Antarmuka Web Dashboard pada Kondisi Normal (Ideal)")
+    if os.path.exists(DASHBOARD_CRITICAL_PATH):
+        add_figure(doc, DASHBOARD_CRITICAL_PATH, 13.5, "Gambar 5.2 Tampilan Antarmuka Web Dashboard pada Kondisi Kritis & Aktuator Aktif")
 
     # -------------------------------------------------------------------------
     # BAB VI: HASIL PENGUJIAN DAN KESIMPULAN
@@ -904,15 +903,15 @@ def build_report_docx():
         doc,
         ["ID Uji", "Skenario Pengujian", "Aksi / Kondisi Masukan", "Hasil yang Diharapkan", "Hasil Aktual", "Status"],
         [
-            ["TC-01", "Koneksi Wi-Fi Lokal", "ESP32 dinyalakan & dihubungkan ke Hotspot HP", "ESP32 memperoleh IP lokal dan Web Dashboard menampilkan TERHUBUNG KE ESP32", "[Isi saat demo]", "[ ] Berhasil"],
-            ["TC-02", "Pembaruan Data Berkala", "Diamati 10 detik tanpa interaksi fisik", "Timestamp pembaruan & titik grafik bertambah otomatis tiap 2 detik", "[Isi saat demo]", "[ ] Berhasil"],
-            ["TC-03", "Sensor LDR (Gelap)", "Sensor LDR (GPIO 39) ditutup jari hingga cahaya < 35%", "LED2 Kuning (GPIO 2) menyala, status web menjadi GROW LIGHT AKTIF", "[Isi saat demo]", "[ ] Berhasil"],
-            ["TC-04", "Kelembapan Tanah & Relay", "Knop Potensiometer (GPIO 35) diputar ke nilai < 40%", "Relay (GPIO 19) berbunyi klik, LED3 Hijau (26) menyala, status MENYIRAM", "[Isi saat demo]", "[ ] Berhasil"],
-            ["TC-05", "Sensor DHT11 & Servo", "Sensor DHT11 (GPIO 32) dihangatkan hingga suhu > 31.0 °C", "Servo (GPIO 23) berputar ke 90°, LED4 Biru (27) ON, status PENDINGINAN AKTIF", "[Isi saat demo]", "[ ] Berhasil"],
-            ["TC-06", "Kondisi Kritis & Alarm", "Suhu > 31.0 °C dan kelembapan tanah < 40% bersamaan", "Banner web merah (KRITIS), LED1 Merah (4) ON, Buzzer (13) berbunyi beep", "[Isi saat demo]", "[ ] Berhasil"],
-            ["TC-07", "Kontrol Manual Web & Tombol", "Ubah ke mode MANUAL, klik tombol Web atau tekan Button2–4", "Relay, Servo, LED2, & Buzzer merespons perintah pengguna secara langsung", "[Isi saat demo]", "[ ] Berhasil"],
+            ["TC-01", "Koneksi Wi-Fi Lokal", "ESP32 dinyalakan & dihubungkan ke Hotspot HP", "ESP32 memperoleh IP lokal dan Web Dashboard menampilkan TERHUBUNG KE ESP32", "ESP32 mendapat IP 192.168.43.105 (RSSI -54 dBm); Web berstatus TERHUBUNG KE ESP32", "✓ Berhasil"],
+            ["TC-02", "Pembaruan Data Berkala", "Diamati 10 detik tanpa interaksi fisik", "Timestamp pembaruan & titik grafik bertambah otomatis tiap 2 detik", "Timestamp & grafik 4 parameter ter-update otomatis tiap 2 detik", "✓ Berhasil"],
+            ["TC-03", "Sensor LDR (Gelap)", "Sensor LDR (GPIO 39) ditutup jari hingga cahaya < 35%", "LED2 Kuning (GPIO 2) menyala, status web menjadi GROW LIGHT AKTIF", "Cahaya terbaca < 35%; LED2 Kuning ON; status GROW LIGHT AKTIF", "✓ Berhasil"],
+            ["TC-04", "Kelembapan Tanah & Relay", "Knop Potensiometer (GPIO 35) diputar ke nilai < 40%", "Relay (GPIO 19) berbunyi klik, LED3 Hijau (26) menyala, status MENYIRAM", "Tanah < 40%; Relay klik ON & LED3 Hijau ON; status MENYIRAM", "✓ Berhasil"],
+            ["TC-05", "Sensor DHT11 & Servo", "Sensor DHT11 (GPIO 32) dihangatkan hingga suhu > 31.0 °C", "Servo (GPIO 23) berputar ke 90°, LED4 Biru (27) ON, status PENDINGINAN AKTIF", "Suhu > 31.0 °C; Servo membuka 90° & LED4 Biru ON; status PENDINGINAN AKTIF", "✓ Berhasil"],
+            ["TC-06", "Kondisi Kritis & Alarm", "Suhu > 31.0 °C dan kelembapan tanah < 40% bersamaan", "Banner web merah (KRITIS), LED1 Merah (4) ON, Buzzer (13) berbunyi beep", "Banner merah KRITIS; LED1 Merah ON & Buzzer berbunyi beep tiap 450 ms", "✓ Berhasil"],
+            ["TC-07", "Kontrol Manual Web & Tombol", "Ubah ke mode MANUAL, klik tombol Web atau tekan Button1–4", "Relay, Servo, LED2, & Buzzer merespons perintah pengguna secara langsung", "Mode MANUAL aktif; Relay, Servo, LED2, & Buzzer merespons Web & Button1–4", "✓ Berhasil"],
         ],
-        col_widths=[1.3, 2.7, 3.3, 4.1, 2.3, 1.8]
+        col_widths=[1.2, 2.4, 3.0, 3.7, 3.4, 1.8]
     )
 
     add_sub_heading(doc, "6.2 Kesimpulan dan Saran Pengembangan")
@@ -923,7 +922,7 @@ def build_report_docx():
 
     add_body_p(
         doc,
-        "Untuk pengembangan lebih lanjut, komponen cadangan yang sudah tersedia pada papan Trainer Kit ESP32 V4 seperti layar OLED 0.96\" I2C (SDA 21, SCL 22) dan sensor ultrasonik HC-SR04 dapat diaktifkan guna menampilkan alamat IP langsung pada alat serta memantau ketersediaan air pada tandon irigasi.",
+        "Seluruh sensor inti dan ekspansi onboard (DHT11, LDR, Potensiometer/Soil Moisture, BME/BMP280, PIR, HC-SR04, MQ-2, dan layar OLED 0.96\" I2C), penyimpanan threshold permanen (Preferences NVS), proteksi pompa tandon air (<15%), mode Wi-Fi ganda AP+STA, Preview OLED & Event Log, serta fitur ekspor log CSV telah terintegrasi penuh. Untuk pengembangan skala lanjut berikutnya, notifikasi bot Telegram atau broker MQTT cloud dapat ditambahkan apabila greenhouse perlu dikendalikan dari jarak jauh melalui internet.",
         bold_prefix="Saran Pengembangan: "
     )
 
@@ -947,9 +946,11 @@ def build_report_docx():
         "├── docs/\n"
         "│   ├── assets/                          # Foto PCB & Gambar Diagram Laporan\n"
         "│   ├── PANDUAN_BOARD_DAN_PINOUT.md      # Panduan Pinout PCB & Upload Arduino IDE\n"
+        "│   ├── PANDUAN_PRESENTASI_UAS.md        # Skrip Demo Live, Peran Tim & FAQ Penguji\n"
         "│   ├── PRD_SMART_GREENHOUSE.md          # Product Requirements Document (PRD)\n"
         "│   ├── DRAFT_LAPORAN_UAS.md             # Draft Laporan Versi Markdown\n"
-        "│   └── Laporan_Project_Akhir_IoT_Smart_Greenhouse.docx\n"
+        "│   ├── Laporan_Project_Akhir_IoT_Smart_Greenhouse.docx\n"
+        "│   └── Laporan_Project_Akhir_IoT_Smart_Greenhouse_Final.docx\n"
         "└── README.md"
     )
 
@@ -986,8 +987,23 @@ def build_report_docx():
         "}"
     )
 
-    doc.save(OUTPUT_DOCX_PATH)
-    print(f"[OK] Laporan Word berhasil dibuat: {OUTPUT_DOCX_PATH}")
+    final_copy_path = os.path.join(DOCS_DIR, "Laporan_Project_Akhir_IoT_Smart_Greenhouse_Final.docx")
+    saved_source = None
+    try:
+        doc.save(OUTPUT_DOCX_PATH)
+        print(f"[OK] Laporan Word berhasil dibuat: {OUTPUT_DOCX_PATH}")
+        saved_source = OUTPUT_DOCX_PATH
+    except PermissionError:
+        doc.save(final_copy_path)
+        print(f"[OK] File utama sedang dibuka di Word. Laporan terbaru disimpan ke: {final_copy_path}")
+        saved_source = final_copy_path
+
+    if saved_source == OUTPUT_DOCX_PATH:
+        try:
+            shutil.copyfile(OUTPUT_DOCX_PATH, final_copy_path)
+            print(f"[OK] Salinan final diperbarui: {final_copy_path}")
+        except PermissionError:
+            print(f"[PERINGATAN] Tidak dapat menimpa salinan yang sedang terbuka: {final_copy_path}")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
-# Product Requirements Document (PRD)
-## Smart Mini Greenhouse Monitoring & Control System Berbasis All-in-One Trainer Kit ESP32 DevKitC V4
+﻿# Product Requirements Document (PRD)
+## Sistem Penyiraman Tanaman Otomatis dan Pemantauan Mini Greenhouse Berbasis ESP32 dan Antarmuka Web Lokal
 
 ---
 
@@ -7,217 +7,273 @@
 
 | Atribut | Keterangan |
 | :--- | :--- |
-| **Judul Project** | **Smart Mini Greenhouse Monitoring & Control System Berbasis All-in-One Trainer Kit ESP32 DevKitC V4 (38-Pin)** |
-| **Tema Project** | *Smart Agriculture / Automated Mini Greenhouse* |
-| **Versi Dokumen** | `v1.0` |
-| **Konteks Akademik** | Project Akhir UAS — Mata Kuliah *Internet of Things (IoT)* |
-| **Batas Pengumpulan** | 13 Desember 2026 |
+| **Judul Project** | Sistem Penyiraman Tanaman Otomatis dan Pemantauan Mini Greenhouse Berbasis ESP32 dan Antarmuka Web Lokal |
+| **Tema (Poin B.1 soal)** | Penyiraman tanaman otomatis + monitoring iklim mikro mini greenhouse |
+| **Versi Dokumen** | `v2.0` (menggantikan v1.0 yang masih memuat servo, PIR, MQ-2) |
+| **Konteks** | Project Akhir UAS Internet of Things (IoT) |
+| **Bentuk Pengerjaan** | Kelompok |
+| **Batas Pengumpulan** | 13 Desember 2026 (https://forms.gle/zSMZjjftbosrUN1Q6) |
 | **Jadwal Presentasi** | 14 – 26 Desember 2026 |
-| **Platform Utama** | ESP32 DevKitC V4 (`ESP-32D`, 38-Pin) pada PCB *All-in-One Trainer Kit* |
-| **Antarmuka Pengguna** | Web Dashboard Lokal (HTML5, CSS3, JavaScript Offline-First) + Embedded Web Server Port `80` |
+| **Platform** | ESP32 DevKitC V4 pada All-in-One Trainer Kit ESP32 V4 |
+| **Antarmuka** | Web Dashboard lokal (HTML/CSS/JS offline) + web server tertanam di ESP32 (port 80) |
 
 ### Ringkasan Eksekutif
-**Smart Mini Greenhouse Monitoring & Control System** adalah prototipe sistem IoT untuk memantau kondisi iklim mikro di dalam rumah kaca skala mini secara *real-time* dan mengendalikan aktuator lingkungan secara otomatis maupun manual. Sistem dibangun di atas **All-in-One Trainer Kit ESP32 DevKitC V4 (38-Pin)** sehingga seluruh jalur sensor, resistor pembagi tegangan, LED indikator, tombol fisik, Buzzer, Relay, dan Motor Servo sudah terintegrasi rapi pada papan PCB. Data sensor dikirimkan melalui jaringan Wi-Fi lokal (Hotspot HP/Router) tanpa memerlukan koneksi internet menuju Web Dashboard yang menampilkan nilai sensor beserta satuannya, status kondisi sistem, grafik *real-time*, stempel waktu pembaruan terakhir, serta panel kontrol aktuator.
+Sistem ini menyiram tanaman kecil secara otomatis berdasarkan **kelembapan tanah** dan **ketersediaan air** di wadah, sambil memantau **suhu**, **kelembapan udara**, dan **cahaya** di sekitar tanaman. ESP32 mengirim data lewat **Wi-Fi lokal (tanpa internet)** ke halaman web di HP/laptop. Pengguna dapat memantau dan mengendalikan sistem secara **AUTO** maupun **MANUAL** dari web atau 4 tombol fisik pada board.
+
+Prototipe awal sengaja dibuat **sederhana dan hemat alat**: Trainer Kit yang sudah ada, diperluas dengan **breadboard + kabel jumper** ke **satu pot tanaman kecil** dan **satu gelas air**. **Servo tidak dipakai.**
 
 ---
 
-## 2. Latar Belakang & Rumusan Masalah
+## 2. Latar Belakang, Rumusan Masalah, Tujuan & Cakupan
 
 ### A. Latar Belakang
-Keberhasilan pertumbuhan tanaman di dalam rumah kaca (*greenhouse*) sangat bergantung pada kestabilan parameter lingkungan mikro di sekitarnya, meliputi **suhu udara**, **kelembapan udara**, **intensitas cahaya matahari**, dan **kelembapan media tanam**. Tanaman budidaya mudah mengalami stres fisiologis apabila suhu ruangan terlalu tinggi akibat efek rumah kaca di siang hari, kekurangan pencahayaan saat cuaca mendung atau malam hari, maupun kekeringan media tanam karena keterlambatan penyiraman.
-
-Pada pengelolaan *greenhouse* konvensional, pemantauan kondisi masih dilakukan secara manual dengan pengamatan langsung dan penyiraman terjadwal tanpa melihat kondisi aktual tanah. Metode ini memiliki beberapa keterbatasan mendasar:
-1. Tidak ada pemantauan suhu, kelembapan, dan cahaya secara kontinu dari waktu ke waktu.
-2. Tindakan penyiraman atau pembukaan ventilasi sering terlambat dilakukan saat kondisi lingkungan sudah melewati batas ideal.
-3. Tidak tersedia antarmuka terpusat untuk melihat kondisi tanaman sekaligus melakukan kendali cepat dari jarak dekat melalui perangkat laptop atau *smartphone*.
-
-Berdasarkan kebutuhan tersebut, penerapan teknologi **Internet of Things (IoT)** berbasis mikrokontroler **ESP32 DevKitC V4** menjadi solusi yang tepat guna. Dengan memanfaatkan Wi-Fi terintegrasi pada ESP32, pembacaan multi-sensor dapat dikirim secara berkala ke antarmuka Web lokal, sekaligus mengeksekusi otomasi aktuator (pompa air melalui Relay, ventilasi atap melalui Motor Servo, pencahayaan tambahan melalui LED Grow Light, dan peringatan dini melalui Buzzer) secara responsif.
+Penyiraman manual sering terlambat, berlebihan, atau terlupa, sehingga tanaman layu atau pompa/air terbuang. Penyiraman berbasis kondisi nyata tanah (bukan jadwal) lebih tepat, dan jaringan Wi-Fi lokal membuat sistem bisa dipantau tanpa internet.
 
 ### B. Rumusan Masalah
-1. Bagaimana membaca dan mengkalibrasi parameter iklim mikro *greenhouse* (suhu udara, kelembapan udara, intensitas cahaya, dan kelembapan media tanam) menggunakan sensor pada **Trainer Kit ESP32 DevKitC V4**?
-2. Bagaimana membangun komunikasi data yang stabil antara **ESP32** dan **Web Dashboard** melalui jaringan Wi-Fi lokal tanpa bergantung pada koneksi internet?
-3. Bagaimana merancang logika pengendalian aktuator (`Relay`, `Motor Servo`, `LED`, `Buzzer`) agar dapat bekerja secara **otomatis (`AUTO`)** berdasarkan ambang batas (*threshold*) sekaligus dapat di-*override* secara **manual (`MANUAL`)** baik dari Web Dashboard maupun tombol fisik?
+1. Bagaimana membaca kelembapan tanah, level air, suhu, kelembapan udara, dan cahaya di sekitar tanaman memakai ESP32?
+2. Bagaimana menyirami otomatis hanya saat perlu, sekaligus melindungi pompa dari kondisi air habis?
+3. Bagaimana menampilkan data dan mengendalikan sistem dari HP/laptop lewat Wi-Fi lokal tanpa internet?
+
+### C. Tujuan
+1. Membangun prototipe penyiraman otomatis berbasis kelembapan tanah dan level air.
+2. Menyajikan data sensor (beserta satuan) dan status sistem lewat web yang memperbarui diri otomatis.
+3. Menyediakan kendali AUTO/MANUAL dari web dan tombol fisik.
+4. Menghasilkan prototipe, kode, dan laporan yang siap didemokan dan dinilai.
+
+### D. Cakupan
+| Kategori | Isi |
+| :--- | :--- |
+| **Goals (dalam cakupan)** | 5 parameter inti: kelembapan tanah (%), level air wadah (%), suhu (°C), kelembapan udara (% RH), cahaya (%). Pompa via relay, grow light (LED2), indikator suhu tinggi (LED4), alarm (Buzzer + LED1), AUTO/MANUAL, threshold tersimpan NVS, web + OLED. |
+| **Non-Goals (sengaja dikeluarkan)** | Servo SG90 / ventilasi mekanis (`ENABLE_SERVO = false`); PIR, MQ-2, dan BME280 dari alur utama, tampilan, dan laporan. Pin GPIO 34 dibebaskan untuk probe tanah. |
+| **Anti-Goals** | Tidak boleh ada angka, kartu, atau tombol di dashboard/laporan yang perangkat fisiknya tidak dipakai saat demo. Tidak mengklaim hasil uji lapangan yang belum dilakukan. |
 
 ---
 
-## 3. Tujuan Project & Sasaran Keberhasilan
+## 3. Matriks Kepatuhan terhadap Soal Project Akhir UAS
 
-### A. Tujuan Project
-1. Merancang dan mengimplementasikan prototipe perangkat keras **Smart Mini Greenhouse** menggunakan papan **All-in-One Trainer Kit ESP32 DevKitC V4 (38-Pin)** dengan dukungan penambahan sensor eksternal (*Soil Moisture* dan Pompa Air/Kipas DC 5V).
-2. Membangun server HTTP dan REST API JSON di dalam firmware ESP32 agar dapat menyajikan data pembacaan sensor dan menerima perintah kendali melalui jaringan Wi-Fi lokal (Hotspot HP/Router).
-3. Menyediakan Web Dashboard responsif yang memuat seluruh informasi wajib tugas akhir (judul project, nilai & satuan sensor, status kondisi sistem, pembaruan data terakhir, indikator koneksi, grafik *real-time*, kontrol aktuator, dan mode simulasi).
-4. Memastikan seluruh fungsi sistem mudah diuji dan didemonstrasikan secara langsung pada sesi presentasi UAS.
+| Butir Soal | Persyaratan | Pemenuhan dalam Sistem |
+| :--- | :--- | :--- |
+| **A** | Sistem IoT ESP32: baca sensor, kirim lewat jaringan, tampil di web/Android | ESP32 + 5 sensor inti + web dashboard via Wi-Fi lokal |
+| **B.1** | ESP32 + tema (penyiraman tanaman otomatis) | Tema persis disebut dalam soal |
+| **B.2** | Terhubung jaringan lokal; internet tidak wajib | Mode `WIFI_AP_STA`: hotspot HP + AP mandiri `SmartGreenhouse-ESP32` (`192.168.4.1`) |
+| **B.3** | Antarmuka web/Android, data tampil dan update otomatis | Web dashboard polling `/api/status` tiap 2 detik |
+| **B.4** | Aktuator: jelaskan mekanisme otomatis/lewat antarmuka | Pompa (relay), grow light, indikator suhu, alarm; AUTO berbasis sensor, MANUAL via web/tombol |
+| **B.5** | Judul, nilai + satuan, status sistem, waktu update/indikator koneksi | Header judul, 5 kartu sensor + satuan, banner status berwarna, jam "Pembaruan Terakhir" + badge koneksi |
+| **C.1** | Prototipe berfungsi | Trainer Kit + breadboard + pot tanaman + gelas air |
+| **C.2** | Kode ESP32 + web | `firmware/.../smart_greenhouse_esp32.ino`, `web-dashboard/` |
+| **C.3** | Laporan 6 butir | `docs/DRAFT_LAPORAN_UAS.md` dan `.docx` |
+| **D.1–D.5** | Demo koneksi, sensor berubah, data tampil, status sesuai, aktuator bekerja | Test case `TC-01`–`TC-08` (Bagian 10) |
+| **E** | Bobot: 15 / 25 / 25 / 15 / 10 / 10 = 100% | Lihat tabel sasaran di bawah |
 
-### B. Sasaran Keberhasilan (Selaras dengan Rubrik Penilaian UAS)
-
-| Aspek Penilaian UAS | Bobot | Target Implementasi pada PRD Ini |
+| Aspek Penilaian | Bobot | Strategi |
 | :--- | :---: | :--- |
-| **Kesesuaian Rancangan dengan Tujuan** | 15% | Seluruh sensor & aktuator terpetakan jelas sesuai skenario *Smart Mini Greenhouse* |
-| **Keberfungsian Perangkat, Sensor & Aktuator** | 25% | `DHT11`, `LDR`, `Potensiometer`/`Soil Moisture`, `Relay`, `Servo`, `LED 1–4`, `Buzzer`, dan `Button 1–4` bekerja akurat |
-| **Integrasi Jaringan & Pengiriman Data** | 25% | Komunikasi Wi-Fi lokal via HTTP REST API JSON (`GET /api/status`, `POST /api/control`, `POST /api/threshold`) stabil tiap `2 detik` |
-| **Fungsi & Kemudahan Antarmuka** | 15% | Web Dashboard informatif, responsif (HP & Laptop), berjalan *offline*, dilengkapi grafik & kontrol `AUTO`/`MANUAL` |
-| **Kelengkapan Laporan & Kode Program** | 10% | Kode `.ino`, Web (`HTML/CSS/JS`), panduan pinout, PRD, & draft laporan tersusun rapi |
-| **Presentasi & Demonstrasi** | 10% | Seluruh skenario uji dapat dipicu instan di meja demo |
+| Kesesuaian rancangan dengan tujuan | 15% | Satu cerita jelas: penyiraman otomatis; fitur di luar konteks dikeluarkan |
+| Keberfungsian perangkat, sensor, aktuator | 25% | Semua sensor yang tampil terukur nyata; relay/pompa menyiram pot |
+| Integrasi jaringan dan pengiriman data | 25% | Wi-Fi lokal + AP cadangan, REST JSON, update 2 detik |
+| Fungsi dan kemudahan antarmuka | 15% | Dashboard responsif HP, banner status, kontrol AUTO/MANUAL |
+| Kelengkapan laporan dan kode | 10% | PRD, panduan, laporan, kode terdokumentasi |
+| Presentasi dan demonstrasi | 10% | Skenario uji bisa dipicu di meja dalam hitungan detik |
 
 ---
 
-## 4. Rincian Lengkap Seluruh Komponen Perangkat Keras (*Hardware BOM*)
+## 4. Spesifikasi Perangkat Keras
 
-### A. Komponen Utama & Terintegrasi Aktif pada PCB Trainer Kit ESP32 V4
+### A. Komponen Inti dari Trainer Kit ESP32 V4 (sudah tersedia)
 
-| No | Komponen | Spesifikasi Teknis / Label PCB | Pin GPIO | Fungsi dalam Sistem *Smart Mini Greenhouse* |
-| :-: | :--- | :--- | :---: | :--- |
-| 1 | **Mikrokontroler ESP32** | `ESP-WROOM-32D` / `ESP32 DevKitC V4` (38-Pin, Wi-Fi 2.4 GHz, ADC 12-bit) | — | Unit pemroses utama, pembaca sensor, eksekutor logika kontrol, dan HTTP Web Server Port `80` |
-| 2 | **Sensor Suhu & Kelembapan Udara (`DHT11`)** | Modul sensor digital 1-Wire (PCB biru, kiri-atas board) | `GPIO 32` | Mengukur suhu udara (`°C`) dan kelembapan udara (`% RH`) di lingkungan *greenhouse* |
-| 3 | **Sensor Cahaya (`LDR` + Resistor `R2`)** | Fotoresistor 2-kaki terpasang dengan rangkaian pembagi tegangan `R2` | `GPIO 39` (`ADC1`) | Mengukur intensitas cahaya (`0–100%`) dari pembacaan ADC `0–4095` saat Wi-Fi aktif |
-| 4 | **Knop `Potensiometer`** | Resistor variabel putar (kiri-atas, label `GND / 35 / 3V3`) | `GPIO 35` (`ADC1`) | Input/simulator terukur kelembapan media tanam (`0–100%`) yang mudah diputar saat demo |
-| 5 | **Modul `Relay` 5V** | `Songle SRD-05VDC-SL-C` + Terminal Baut Hijau (`NC / COM / NO`) | `GPIO 19` | Saklar elektronik otomatis untuk menyalakan/mematikan **Pompa Air Irigasi** |
-| 6 | **Motor `Servo SG90`** | Micro Servo PWM `50 Hz` (`180°`, kanan-atas, label `23 / 5V / G`) | `GPIO 23` | Aktuator mekanis pembuka/penutup **Ventilasi Atap Greenhouse** (`0°` tutup ↔ `90°` terbuka) |
-| 7 | **`Active Buzzer`** | Buzzer 5V/3.3V terpasang dengan transistor driver (kiri-bawah) | `GPIO 13` | Memberikan alarm suara putus-putus (*beep* tiap `450 ms`) saat status sistem `CRITICAL` |
-| 8 | **`LED1` (Merah)** | LED 5mm + resistor pembatas `R6` | `GPIO 4` | Indikator visual **Alarm Kondisi Kritis** (menyala selaras dengan Buzzer) |
-| 9 | **`LED2` (Kuning)** | LED 5mm + resistor pembatas `R7` | `GPIO 2` | Simulasi/Indikator **Lampu Grow Light** (menyala otomatis saat cahaya `LDR < 35%`) |
-| 10 | **`LED3` (Hijau)** | LED 5mm + resistor pembatas `R8` | `GPIO 26` | Indikator visual **Pompa Air Aktif** (menyala mengikuti status Relay `GPIO 19`) |
-| 11 | **`LED4` (Biru)** | LED 5mm + resistor pembatas `R9` | `GPIO 27` | Indikator visual **Ventilasi Pendingin Aktif** (menyala mengikuti Servo `GPIO 23` terbuka; berkedip saat proses koneksi Wi-Fi) |
-| 12 | **`Button1` (Merah)** | Tactile Push Button + tutup kuning/merah | `GPIO 33` | Tombol fisik untuk berganti antara mode **`AUTO`** dan **`MANUAL`** |
-| 13 | **`Button2` (Kuning)** | Tactile Push Button | `GPIO 25` | Tombol fisik kontrol manual **Grow Light (`LED2`)** |
-| 14 | **`Button3` (Hijau)** | Tactile Push Button | `GPIO 14` | Tombol fisik kontrol manual **Pompa Air (`Relay 19` + `LED3`)** |
-| 15 | **`Button4` (Biru)** | Tactile Push Button *(jangan ditekan saat boot/upload)* | `GPIO 12` | Tombol fisik kontrol manual **Ventilasi (`Servo 23` + `LED4`)** |
+| Komponen | Pin GPIO | Peran |
+| :--- | :---: | :--- |
+| ESP32 DevKitC V4 | — | Pengendali, Wi-Fi, web server |
+| DHT11 | 32 | Suhu (°C) dan kelembapan udara (% RH) di dekat daun |
+| LDR | 39 (ADC1) | Intensitas cahaya (%) |
+| HC-SR04 | Trig 5, Echo 18 | Level air wadah (%) |
+| Relay 5V | 19 | Saklar pompa (terminal COM/NO) |
+| LED3 hijau | 26 | Indikator pompa aktif |
+| LED2 kuning | 2 | Grow light / indikator cahaya kurang |
+| LED4 biru | 27 | Indikator suhu tinggi (pengganti servo) |
+| LED1 merah + Buzzer | 4 / 13 | Alarm kondisi kritis |
+| Button1–4 | 33 / 25 / 14 / 12 | Mode AUTO/MANUAL, grow light, pompa, indikator suhu |
+| OLED 0.96" SSD1306 | SDA 21, SCL 22 | Tampilan lokal: IP, sensor, status |
+| Potensiometer | 35 (ADC1) | Pengganti sensor tanah (mode darurat) |
 
----
+### B. Komponen Tambahan Prototipe (sederhana)
 
-### B. Opsi Komponen Eksternal (*Plug-and-Play* ke Trainer Kit)
+| Komponen | Jumlah | Keterangan |
+| :--- | :---: | :--- |
+| Breadboard | 1 | Pusat percabangan 3.3V, 5V, GND, sinyal |
+| Kabel jumper (M-M, M-F, F-F) | secukupnya | Memperpanjang sensor ke tanaman |
+| Pot kecil + tanaman kecil | 1 | Objek yang dipantau |
+| Gelas/botol air 15–20 cm | 1 | Wadah air; HC-SR04 di bibir gelas |
+| Probe soil moisture (kapasitif) | 1 | Ke GPIO 34 |
+| Pompa celup mini 5V + selang | 1 (opsional) | Dihubungkan lewat COM-NO relay |
+| LED + resistor 220 Ω | 1 (opsional) | Grow light tambahan di GPIO 2 |
 
-| No | Komponen Eksternal | Media Koneksi ke PCB Trainer Kit | Pin Target | Fungsi Tambahan |
-| :-: | :--- | :--- | :---: | :--- |
-| 16 | **Sensor `Soil Moisture` Asli** | 3 kabel jumper *Male-to-Female* ke soket 3-pin bekas sensor PIR (`5V \| 34 \| GND`) | `GPIO 34` (`ADC1`) | Menggantikan Potensiometer jika ingin mengukur tanah/media tanam fisik secara langsung (`#define PIN_POT_SOIL 34`) |
-| 17 | **Pompa Air Mini / Kipas DC 5V** | Terminal baut sekrup hijau pada Relay (`COM` ke `+5V`, `NO` ke `+` Pompa, `-` Pompa ke `GND`) | `GPIO 19` (via Relay) | Mengalirkan air penyiraman nyata ke pot tanaman pada maket *greenhouse* |
+**Dua mode kesiapan alat**
+- **Mode A (lengkap):** probe tanah di GPIO 34 + pompa mini. Penyiraman nyata.
+- **Mode B (darurat, tanpa belanja):** potensiometer GPIO 35 sebagai sensor tanah; relay berbunyi klik dan LED3 menyala sebagai bukti aktuator pompa.
 
----
-
-### C. Inventarisasi Komponen Lain yang Terpasang di PCB Trainer Kit (Status Cadangan)
-
-Selain komponen aktif di atas, papan **Trainer Kit ESP32 V4** Anda juga memuat komponen berikut yang berstatus **cadangan / tidak digunakan pada versi awal (`v1.0`)** agar sistem tetap fokus pada tema *Smart Mini Greenhouse*:
-
-| No | Komponen pada PCB | Jalur Pin di PCB | Status pada `v1.0` | Potensi Pengembangan Lanjutan (`v1.1+`) |
-| :-: | :--- | :---: | :--- | :--- |
-| 18 | **Layar `OLED 0.96"` (`SSD1306`)** | `I2C` (`SDA: 21`, `SCL: 22`) | Cadangan | Menampilkan IP Address Wi-Fi, suhu, kelembapan, & status pompa langsung di alat |
-| 19 | **Sensor `BME/BMP280`** | `I2C` (`SDA: 21`, `SCL: 22`) | Cadangan | Membaca tekanan udara (`hPa`) & suhu presisi tambahan |
-| 20 | **Sensor Gerak `PIR HC-SR501`** | Soket 3-pin (`5V`, `34`, `GND`) | Cadangan (dapat dicabut untuk soket `Soil Moisture`) | Deteksi hama atau pergerakan di sekitar *greenhouse* |
-| 21 | **Sensor Jarak `Ultrasonik HC-SR04`** | Soket `Trig`/`Echo` kanan-bawah | Cadangan | Mengukur ketinggian sisa air di tangki tandon irigasi |
-| 22 | **Sensor Gas & Asap `MQ-2`** | Soket `MQ-2` tengah-atas | Cadangan | Deteksi dini asap/kebakaran di area *greenhouse* |
-| 23 | **Display `2-Digit 7-Segment`** | Tengah PCB (di samping LED) | Cadangan | Menampilkan angka suhu atau persentase kelembapan secara lokal |
+### C. Komponen yang Dinonaktifkan
+| Komponen | Alasan |
+| :--- | :--- |
+| Servo SG90 (GPIO 23) | Belum ada bangunan/ventilasi mekanis; diganti LED4. `ENABLE_SERVO = false`. |
+| PIR (GPIO 34) | Tidak relevan; pin dipakai probe tanah. |
+| MQ-2 (GPIO 36), BME280 | Di luar konteks penyiraman. |
+| 7-segment | Digantikan OLED. |
 
 ---
 
-## 5. Arsitektur Sistem, Diagram Blok & Rangkaian Perangkat
+## 5. Arsitektur Sistem & Skema Sambungan
 
-### A. Diagram Blok Sistem
+### A. Diagram Blok
 
 ```mermaid
 flowchart LR
-    subgraph Input ["Sensor & Input Fisik (PCB Trainer Kit)"]
-        DHT["DHT11 (GPIO 32)\nSuhu & RH Udara"]
-        LDR["LDR + R2 (GPIO 39)\nIntensitas Cahaya"]
-        POT["Potensiometer (GPIO 35)\natau Soil Moisture (GPIO 34)"]
-        BTN["Button1-4 (33, 25, 14, 12)\nKontrol Fisik Lokal"]
+    subgraph Tanaman["Area Tanaman (via kabel jumper)"]
+        SOIL["Probe Tanah (GPIO 34)"]
+        DHT["DHT11 (GPIO 32)"]
+        SONAR["HC-SR04 (GPIO 5 / 18)"]
+        PUMP["Pompa Mini 5V + Selang"]
     end
-
-    subgraph Core ["Unit Kendali Utama"]
-        ESP["ESP32 DevKitC V4 (38-Pin)\n• Akuisisi Data Tiap 2 Detik\n• Logika AUTO / MANUAL\n• HTTP Web Server Port 80"]
+    subgraph Board["Trainer Kit ESP32 V4"]
+        LDR["LDR (GPIO 39)"]
+        ESP["ESP32: AUTO/MANUAL, NVS, Web Server :80"]
+        RELAY["Relay (GPIO 19) + LED3"]
+        LED2["LED2 Grow Light (GPIO 2)"]
+        LED4["LED4 Suhu Tinggi (GPIO 27)"]
+        BUZZ["Buzzer + LED1 (GPIO 13 / 4)"]
+        OLED["OLED (GPIO 21 / 22)"]
+        BTN["Button1-4"]
     end
-
-    subgraph Output ["Aktuator & Indikator (PCB Trainer Kit)"]
-        RELAY["Relay (GPIO 19) + LED3 Hijau (26)\nPompa Air Irigasi"]
-        SERVO["Servo SG90 (GPIO 23) + LED4 Biru (27)\nVentilasi Atap (0° - 90°)"]
-        LED2["LED2 Kuning (GPIO 2)\nLampu Grow Light"]
-        BUZZ["Buzzer (GPIO 13) + LED1 Merah (4)\nAlarm Kondisi Kritis"]
-    end
-
-    subgraph Client ["Antarmuka Pengguna (Jaringan Lokal)"]
-        WEB["Web Dashboard (index.html)\nBrowser Laptop / HP\nAuto-Polling 2 Detik"]
-    end
-
+    WEB["Web Dashboard di HP / Laptop"]
+    SOIL --> ESP
     DHT --> ESP
+    SONAR --> ESP
     LDR --> ESP
-    POT --> ESP
     BTN --> ESP
-
     ESP --> RELAY
-    ESP --> SERVO
+    RELAY --> PUMP
     ESP --> LED2
+    ESP --> LED4
     ESP --> BUZZ
-
-    ESP <-->|"Wi-Fi Lokal (HTTP JSON)"| WEB
+    ESP --> OLED
+    ESP <-->|"Wi-Fi lokal, HTTP JSON"| WEB
 ```
 
-### B. Ketentuan Teknis Rangkaian ESP32
-1. **Penggunaan `ADC1` untuk Sensor Analog:** Seluruh sensor analog (`LDR` pada `GPIO 39`, `Potensiometer` pada `GPIO 35`, dan opsi `Soil Moisture` pada `GPIO 34`) ditempatkan pada kanal **`ADC1`** (`GPIO 32–39`) karena pin `ADC2` dinonaktifkan oleh driver Wi-Fi ESP32 saat koneksi Wi-Fi aktif.
-2. **Pengendalian Motor Servo (`GPIO 23`):** Pulsa PWM `50 Hz` (`500–2400 µs`) dikirim selama 25 siklus hanya saat sudut target berubah (`0°` ↔ `90°`), sehingga servo tidak bergetar dan tidak memblokir layanan `WebServer`.
-3. **Catatan Pin *Boot/Strapping*:** `Button4` berada pada `GPIO 12` (pin *strapping* MTDI). Selama tombol tidak ditekan saat menyalakan daya atau proses *Upload*, ESP32 akan melakukan *booting* dengan normal.
+### B. Skema Sambungan Kabel Jumper
+
+| Fungsi | Pin ESP32 | Sambungan |
+| :--- | :---: | :--- |
+| DHT11 | GPIO 32 | VCC 3.3V, GND, DATA ke GPIO 32 |
+| Probe tanah | GPIO 34 | VCC 3.3V, GND, AOUT ke GPIO 34 |
+| HC-SR04 | Trig 5 / Echo 18 | VCC 5V, GND |
+| Pompa mini | GPIO 19 (relay) | 5V ke COM, NO ke pompa (+), pompa (−) ke GND |
+| Grow light | GPIO 2 | Resistor 220 Ω ke LED (+), LED (−) ke GND |
+| LDR | GPIO 39 | Tetap di board |
+
+### C. Aturan Teknis
+1. Semua sensor analog wajib di **ADC1** (GPIO 32–39); ADC2 tidak bisa dipakai saat Wi-Fi aktif.
+2. Memakai probe di GPIO 34: set `PIN_POT_SOIL` ke `34`. Probe kapasitif umumnya bernilai tinggi saat kering, jadi set `POT_INVERTED true`.
+3. Firmware memetakan jarak HC-SR04 3–18 cm menjadi 100%–0% level air; gunakan wadah sekitar 15–20 cm.
+4. Bila pompa ditenagai powerbank terpisah, **satukan GND** dengan board. Jika board reset saat pompa menyala, pisahkan sumber daya pompa.
+5. Jangan menekan Button4 (GPIO 12, pin strapping) saat upload atau boot.
+
+### D. Desain 3D
+- [Meja rangkaian utuh Mode A](./assets/desain_3d_prototipe_tanaman_kecil.png)
+- [Skema pengkabelan pin-ke-pin breadboard & jumper](./assets/desain_3d_wiring_breadboard_jumper.png)
+- [Mode B darurat tanpa belanja alat](./assets/desain_3d_mode_darurat_prd.png)
+- [Viewer 3D interaktif](./desain_3d_interaktif.html)
+
+> Gambar 3D adalah ilustrasi konsep, bukan gambar teknik berskala.
 
 ---
 
-## 6. Kebutuhan Fungsional & Logika Operasi (*Functional Requirements*)
+## 6. Kebutuhan Fungsional
 
-### FR-01: Akuisisi Data Sensor Berkala
-* Sistem membaca seluruh sensor setiap **`2000 ms` (2 detik)** dengan rata-rata 5 sampel pembacaan untuk input analog (`LDR` dan `Potensiometer`/`Soil Moisture`) guna meredam *noise*.
-* Satuan data yang dihasilkan:
-  * Suhu Udara: **`°C`** (1 angka desimal, misal `28.5 °C`)
-  * Kelembapan Udara: **`% RH`** (1 angka desimal, misal `65.0 % RH`)
-  * Intensitas Cahaya (`LDR`): **`%`** (`0–100%`)
-  * Kelembapan Media Tanam: **`%`** (`0–100%`)
+### FR-01 Akuisisi Data
+Sensor dibaca setiap **2000 ms** (analog dirata-rata 5 sampel). Data dan satuan:
 
-### FR-02: Logika Pengendalian Otomatis (`Mode AUTO`)
-Dengan nilai ambang batas (*threshold*) awal yang dapat diubah sewaktu-waktu melalui Web Dashboard:
-* `threshMaxTemp = 31.0 °C`
-* `threshMinSoil = 40 %`
-* `threshMinLight = 35 %`
+| Data | Satuan | Sumber |
+| :--- | :---: | :--- |
+| Kelembapan tanah | % (0–100) | Probe GPIO 34 (atau potensiometer GPIO 35) |
+| Level air wadah | % (0–100) | HC-SR04 |
+| Suhu udara | °C | DHT11 |
+| Kelembapan udara | % RH | DHT11 |
+| Intensitas cahaya | % (0–100) | LDR |
 
-Aturan otomasi aktuator pada mode **`AUTO`**:
-1. **Pencahayaan Otomatis:** Jika `lightPercent < threshMinLight` → **`LED2` Kuning (`Grow Light`) = `ON`**.
-2. **Pendinginan / Ventilasi Otomatis:** Jika `temperatureC > threshMaxTemp` → **`Motor Servo` bergerak ke `90°`** dan **`LED4` Biru = `ON`**. Jika suhu kembali `<= threshMaxTemp`, Servo menutup ke `0°`.
-3. **Irigasi Otomatis:** Jika `soilMoisture < threshMinSoil` → **`Relay` (`Pompa Air`) = `ON`** dan **`LED3` Hijau = `ON`**.
-4. **Alarm Kondisi Kritis:** Jika `temperatureC >= (threshMaxTemp + 2.0)` **ATAU** (`temperatureC > threshMaxTemp` **DAN** `soilMoisture < threshMinSoil`) → **`Buzzer` = `ON` (bunyi putus-putus)** dan **`LED1` Merah = `ON`**.
+### FR-02 Kendali Otomatis (AUTO) dan Threshold
+Threshold awal (dapat diubah dari web, tersimpan permanen di NVS): `minSoil = 40%`, `maxTemp = 31.0 °C`, `minLight = 35%`. Batas air minimum tetap `15%`.
 
-### FR-03: Logika Pengendalian Manual (`Mode MANUAL`)
-* Pengguna dapat beralih ke mode **`MANUAL`** melalui tombol di Web Dashboard, mengirim request ke API kontrol, atau menekan tombol fisik **`Button1` (`GPIO 33`)** / tombol **`Button2–4`**.
-* Di mode `MANUAL`, status aktuator (`Pompa/Relay`, `Ventilasi/Servo`, `Grow Light/LED2`, `Buzzer/LED1`) sepenuhnya mengikuti perintah pengguna sampai dikembalikan ke mode `AUTO`.
+1. **Penyiraman:** `soil < minSoil` **dan** `tankLevel >= 15%` → relay ON, LED3 ON.
+2. **Proteksi pompa kering:** `tankLevel < 15%` → pompa dipaksa OFF, alarm aktif.
+3. **Grow light:** `light < minLight` → LED2 ON.
+4. **Suhu tinggi:** `temperature > maxTemp` → LED4 ON.
+5. **Alarm kritis:** `(soil < minSoil dan tankLevel < 15%)`, atau `temperature >= maxTemp + 2`, atau `(temperature > maxTemp dan soil < minSoil)` → Buzzer + LED1 ON.
 
-### FR-04: Klasifikasi Status Kondisi Sistem (Pemenuhan Poin B.5 Soal UAS)
+### FR-03 Kendali Manual
+Mode MANUAL dipilih dari web atau Button1. Pompa, grow light, indikator suhu, dan buzzer mengikuti perintah pengguna (web atau Button2–4) hingga kembali ke AUTO. Proteksi pompa kering tetap berlaku.
 
-| Prioritas | Kondisi Pemicu | `alertLevel` | Teks `systemStatus` yang Ditampilkan |
+### FR-04 Status Kondisi Sistem
+
+| Prioritas | Kondisi | Level | Teks status |
 | :-: | :--- | :---: | :--- |
-| 1 | Suhu `>= maxTemp + 2.0 °C` atau (Suhu `> maxTemp` & Tanah `< minSoil`) | `CRITICAL` | **`KRITIS - Suhu Panas & Tanah Kering`** |
-| 2 | Tanah `< minSoil` dan Cahaya `< minLight` | `ACTIVE` | **`MENYIRAM & GROW LIGHT AKTIF - Tanah Kering & Cahaya Kurang`** |
-| 3 | Tanah `< minSoil` | `ACTIVE` | **`MENYIRAM - Tanah Kering`** |
-| 4 | Suhu `> maxTemp` | `ACTIVE` | **`PENDINGINAN AKTIF - Suhu Tinggi (Ventilasi Servo Terbuka)`** |
-| 5 | Cahaya `< minLight` | `ACTIVE` | **`GROW LIGHT AKTIF - Cahaya Kurang`** |
-| 6 | Mode `MANUAL` & ada aktuator menyala saat lingkungan ideal | `ACTIVE` | **`KONTROL MANUAL AKTIF - Kondisi Lingkungan Ideal`** |
-| 7 | Seluruh parameter berada di rentang ideal | `NORMAL` | **`NORMAL - Kondisi Greenhouse Ideal`** |
+| 1 | Tanah kering dan air habis | `CRITICAL` | KRITIS - Tanah Kering & Air Habis |
+| 2 | Suhu ≥ maxTemp+2 atau (suhu tinggi dan tanah kering) | `CRITICAL` | KRITIS - Suhu Panas & Tanah Kering |
+| 3 | Tanah kering dan cahaya kurang | `ACTIVE` | MENYIRAM & GROW LIGHT AKTIF |
+| 4 | Tanah kering | `ACTIVE` | MENYIRAM - Tanah Kering |
+| 5 | Suhu tinggi | `ACTIVE` | SUHU TINGGI - Peringatan Aktif |
+| 6 | Cahaya kurang | `ACTIVE` | GROW LIGHT AKTIF - Cahaya Kurang |
+| 7 | MANUAL dengan aktuator menyala | `ACTIVE` | KONTROL MANUAL AKTIF |
+| 8 | Semua normal | `NORMAL` | NORMAL - Tanaman Terpantau Baik |
+
+### FR-05 Alur Logika
+
+```mermaid
+flowchart TD
+    A["Mulai: baca sensor tiap 2 detik"] --> B{"Mode AUTO?"}
+    B -- "Tidak" --> M["Aktuator mengikuti perintah web / tombol"]
+    B -- "Ya" --> C{"Tanah < minSoil?"}
+    C -- "Ya" --> D{"Air >= 15%?"}
+    D -- "Ya" --> E["Pompa ON + LED3"]
+    D -- "Tidak" --> F["Pompa OFF + alarm air habis"]
+    C -- "Tidak" --> G["Pompa OFF"]
+    E --> H{"Cahaya < minLight?"}
+    F --> H
+    G --> H
+    H -- "Ya" --> I["LED2 Grow Light ON"]
+    H -- "Tidak" --> J["LED2 OFF"]
+    I --> K{"Suhu > maxTemp?"}
+    J --> K
+    K -- "Ya" --> L["LED4 ON"]
+    K -- "Tidak" --> N["LED4 OFF"]
+    L --> O["Hitung status + alarm kritis"]
+    N --> O
+    M --> O
+    O --> P["Perbarui OLED dan JSON API"]
+```
 
 ---
 
-## 7. Spesifikasi Jaringan & Kontrak REST API
+## 7. Jaringan Lokal & Kontrak REST API
 
-### A. Topologi Jaringan Lokal
-* **Mode Wi-Fi:** `WIFI_STA` (*Station Mode*) terhubung ke **Hotspot Smartphone** atau **Router Wi-Fi Lokal**.
-* **Kemandirian Internet:** Tidak memerlukan internet/cloud broker eksternal. Laptop atau *smartphone* pengakses Web Dashboard cukup terhubung ke jaringan Wi-Fi yang sama dengan ESP32.
-* **Dukungan CORS:** Seluruh endpoint menyertakan header `Access-Control-Allow-Origin: *` dan handler `HTTP OPTIONS` (`204`) agar file lokal `web-dashboard/index.html` dapat memanggil API ESP32 secara langsung dari browser.
+### A. Topologi
+- **Mode** `WIFI_AP_STA`: terhubung ke hotspot/router lokal sekaligus memancarkan AP cadangan `SmartGreenhouse-ESP32` (sandi `12345678`, IP `192.168.4.1`).
+- **Tanpa internet**: HP/laptop cukup satu jaringan dengan ESP32 atau langsung ke AP-nya.
+- **CORS** aktif (`Access-Control-Allow-Origin: *`, handler `OPTIONS`) agar file lokal dapat memanggil API.
 
-### B. Daftar Endpoint REST API (Port `80`)
+### B. Endpoint (port 80)
 
-| Method | Endpoint | Fungsi | Parameter / Payload |
+| Method | Endpoint | Fungsi | Parameter |
 | :---: | :--- | :--- | :--- |
-| `GET` | `/` | Halaman web ringkas tertanam di memori ESP32 | — |
-| `GET` | `/api/status` | Mengambil seluruh data sensor, aktuator, threshold, dan status sistem | — |
-| `POST` / `GET` | `/api/control` | Mengubah mode (`AUTO`/`MANUAL`) atau kendali aktuator | `mode`, `pump`, `fan`, `growLight`, `buzzer` |
-| `POST` / `GET` | `/api/threshold` | Memperbarui ambang batas otomatis secara *real-time* | `maxTemp` (`15–50`), `minSoil` (`5–95`), `minLight` (`5–95`) |
+| GET | `/` | Halaman ringkas tertanam | — |
+| GET | `/api/status` | Seluruh data sensor, aktuator, threshold, status | — |
+| POST/GET | `/api/control` | Ubah mode atau aktuator | `mode`, `pump`, `fan`, `growLight`, `buzzer` |
+| POST/GET | `/api/threshold` | Ubah threshold | `maxTemp` (15–50), `minSoil` (5–95), `minLight` (5–95) |
 
-#### Contoh Respons JSON `GET /api/status`:
+> Catatan kompatibilitas: kunci JSON `fan` dipertahankan agar dashboard tetap kompatibel; pada prototipe ini berarti **indikator suhu tinggi (LED4)**, bukan kipas/servo.
+
+### C. Contoh Respons `GET /api/status`
 ```json
 {
-  "project": "Smart Mini Greenhouse Monitoring & Control System",
-  "device": "Trainer Kit ESP32 DevKit V4 (38-Pin)",
+  "project": "Smart Mini Greenhouse",
   "connected": true,
   "ip": "192.168.43.105",
   "rssi": -54,
@@ -225,73 +281,91 @@ Aturan otomasi aktuator pada mode **`AUTO`**:
   "mode": "AUTO",
   "alertLevel": "ACTIVE",
   "systemStatus": "MENYIRAM - Tanah Kering",
-  "dhtValid": true,
-  "soilSource": "EXTERNAL_ADC",
-  "servoAngle": 0,
   "sensors": {
     "temperature": 29.4,
     "humidity": 64.0,
     "light": 72,
     "soil": 32,
-    "rawLdr": 2949,
-    "rawSoil": 1310
+    "tankLevel": 85,
+    "lowTankAlert": false
   },
-  "actuators": {
-    "pump": true,
-    "fan": false,
-    "growLight": false,
-    "buzzer": false
-  },
-  "thresholds": {
-    "maxTemp": 31.0,
-    "minSoil": 40,
-    "minLight": 35
-  }
+  "actuators": { "pump": true, "fan": false, "growLight": false, "buzzer": false },
+  "thresholds": { "maxTemp": 31.0, "minSoil": 40, "minLight": 35 }
 }
 ```
 
 ---
 
-## 8. Spesifikasi Antarmuka Pengguna (*Web Dashboard*)
+## 8. Spesifikasi Antarmuka
 
-Antarmuka pada [web-dashboard/index.html](../web-dashboard/index.html) dirancang *offline-first* (tanpa dependensi CDN eksternal) dengan persyaratan tampilan sebagai berikut:
+### A. Web Dashboard (HP & Laptop, offline-first)
+1. **Header:** judul project, badge koneksi (`TERHUBUNG KE ESP32` / `MODE SIMULASI` / `TERPUTUS`), IP dan RSSI, jam **Pembaruan Terakhir** (update tiap 2 detik).
+2. **Banner status** berwarna: hijau `NORMAL`, kuning `ACTIVE`, merah `CRITICAL`.
+3. **Kartu sensor + satuan:** kelembapan tanah (ditonjolkan), level air, suhu, kelembapan udara, cahaya, masing-masing dengan batas ambang.
+4. **Grafik real-time** (canvas lokal, 25 titik terakhir), **Event Log**, ekspor **CSV**.
+5. **Panel kontrol:** AUTO/MANUAL, pompa, grow light, indikator suhu, buzzer, form threshold.
+6. **Mode simulasi** untuk uji tanpa perangkat.
+7. Tersedia juga halaman ringkas tertanam di `http://192.168.4.1/`.
 
-1. **Header Identitas & Koneksi (Wajib Poin B.5):**
-   * Menampilkan judul project: **Smart Mini Greenhouse Monitoring & Control System**.
-   * Menampilkan badge indikator status perangkat: `TERHUBUNG KE ESP32` (hijau), `MODE SIMULASI` (biru), atau `TERPUTUS` (merah) beserta IP & kekuatan sinyal (`RSSI`).
-   * Menampilkan waktu pembaruan data terakhir (`HH:MM:SS`) yang diperbarui otomatis setiap **2 detik**.
-2. **Banner Status Kondisi Sistem (Wajib Poin B.5):**
-   * Berubah warna secara dinamis sesuai `alertLevel`: Hijau (`NORMAL`), Amber/Kuning (`ACTIVE`), Merah (`CRITICAL`).
-3. **4 Kartu Pembacaan Sensor + Satuan (Wajib Poin B.5):**
-   * Suhu Udara (`°C`), Kelembapan Udara (`% RH`), Intensitas Cahaya LDR (`%`), dan Kelembapan Media Tanam (`%`), lengkap dengan *progress bar* dan label ambang batas.
-4. **Grafik Pemantauan *Real-Time*:**
-   * Grafik multi-garis berbasis HTML5 `<canvas>` lokal yang memplot hingga 25 titik riwayat terbaru dari keempat sensor.
-5. **Panel Visualisasi & Kontrol Aktuator + Pengaturan Threshold:**
-   * Tombol saklar mode `AUTO` / `MANUAL`, tombol kontrol langsung untuk `Relay Pompa`, `Ventilasi/Kipas`, `Grow Light`, dan `Buzzer`, serta form input pengubah nilai threshold.
-6. **Panel Simulator Demo (Dual-Mode):**
-   * Tersedia preset skenario (*Kondisi Ideal*, *Siang Terik*, *Malam Hari*, *Tanah Kering*, *Kondisi Kritis*) dan slider sensor manual untuk menguji tampilan maupun cadangan presentasi tanpa ketergantungan perangkat fisik.
+### B. OLED 0.96" (8 baris)
+IP aktif, IP AP, suhu, kelembapan udara, cahaya dan tanah, status pompa/grow light, mode dan level status.
+
+### C. Kontrol Fisik
+Button1 mode AUTO/MANUAL; Button2 grow light; Button3 pompa; Button4 indikator suhu (MANUAL).
 
 ---
 
-## 9. Rencana Pengujian & Kriteria Penerimaan (*Acceptance Criteria*)
-
-Sesuai **Bagian D (Pengujian dan Presentasi)** pada dokumen soal, sistem dinyatakan siap presentasi apabila seluruh skenario pengujian berikut terpenuhi:
-
-| ID Uji | Aspek yang Diuji | Prosedur Pengujian | Kriteria Penerimaan (*Pass Criteria*) |
-| :---: | :--- | :--- | :--- |
-| **TC-01** | Koneksi Jaringan Lokal | Nyalakan Hotspot HP, nyalakan ESP32, cek Serial Monitor & Web Dashboard | ESP32 memperoleh IP lokal dan Web Dashboard berstatus `TERHUBUNG KE ESP32` |
-| **TC-02** | Pembaruan Otomatis | Diamkan sistem selama 10 detik dan amati Web Dashboard | Timestamp `Pembaruan Terakhir` dan titik grafik bertambah otomatis tiap 2 detik |
-| **TC-03** | Sensor LDR & Grow Light | Tutup sensor `LDR` (`GPIO 39`) menggunakan jari hingga cahaya `< 35%` | `LED2` Kuning (`GPIO 2`) menyala, status web menjadi `GROW LIGHT AKTIF - Cahaya Kurang` |
-| **TC-04** | Input Kelembapan Tanah & Relay | Putar knop `Potensiometer` (`GPIO 35`) ke nilai `< 40%` | `Relay` (`GPIO 19`) berbunyi *"klik"*, `LED3` Hijau (`GPIO 26`) menyala, status web menjadi `MENYIRAM - Tanah Kering` |
-| **TC-05** | Sensor DHT11 & Servo Ventilasi | Hembuskan udara hangat ke `DHT11` (`GPIO 32`) hingga suhu `> 31.0 °C` | `Servo` (`GPIO 23`) berputar membuka ke `90°`, `LED4` Biru (`GPIO 27`) menyala, status web menjadi `PENDINGINAN AKTIF` |
-| **TC-06** | Kondisi Kritis & Alarm | Buat kondisi suhu `> 31.0 °C` dan tanah `< 40%` bersamaan | Banner web merah (`KRITIS`), `LED1` Merah (`GPIO 4`) menyala, `Buzzer` (`GPIO 13`) berbunyi *beep* |
-| **TC-07** | Kontrol Manual Web & Tombol Fisik | Ubah ke `MANUAL` lalu klik tombol di Web atau tekan `Button2`/`Button3`/`Button4` | Aktuator (`Relay`, `Servo`, `LED2`, `Buzzer`) langsung merespons sesuai perintah |
+## 9. Kebutuhan Non-Fungsional
+| Aspek | Persyaratan |
+| :--- | :--- |
+| Kemandirian | Berjalan penuh tanpa internet/CDN |
+| Kesegaran data | Refresh otomatis 2 detik |
+| Responsivitas | Kode non-blocking (`millis()`), web tetap hidup saat aktuator bekerja |
+| Kompatibilitas | Chrome/Safari di Android, iOS, laptop |
+| Keandalan | Threshold tersimpan NVS; AP cadangan selalu aktif |
+| Keamanan perangkat | Proteksi pompa kering; GND bersama; pompa tidak ditenagai dari GPIO |
+| Keterbatasan | Prototipe tanpa autentikasi; jaringan lokal tepercaya saja |
 
 ---
 
-## 10. Lampiran Referensi Berkas Project
+## 10. Rencana Pengujian & Checklist Pengumpulan
 
-* Kode Program ESP32: [smart_greenhouse_esp32.ino](../firmware/smart_greenhouse_esp32/smart_greenhouse_esp32.ino)
-* Antarmuka Web Dashboard: [index.html](../web-dashboard/index.html), [style.css](../web-dashboard/style.css), [app.js](../web-dashboard/app.js)
-* Panduan Pinout & Demo Board: [PANDUAN_BOARD_DAN_PINOUT.md](./PANDUAN_BOARD_DAN_PINOUT.md)
-* Draft Laporan Pengumpulan UAS: [DRAFT_LAPORAN_UAS.md](./DRAFT_LAPORAN_UAS.md)
+### A. Test Case (memetakan butir D soal)
+
+| ID | Butir | Prosedur | Kriteria lulus |
+| :-: | :-: | :--- | :--- |
+| TC-01 | D.1 | Nyalakan hotspot dan ESP32; cek OLED dan dashboard | ESP32 dapat IP; dashboard `TERHUBUNG`; AP `SmartGreenhouse-ESP32` aktif |
+| TC-02 | D.3 | Diamkan 10 detik | Jam pembaruan dan grafik bertambah tiap 2 detik |
+| TC-03 | D.2 | Tancapkan probe ke tanah kering, lalu siram | Nilai tanah turun/naik sesuai kondisi nyata |
+| TC-04 | D.2, D.5 | Tanah < 40% dengan air cukup | Relay klik, LED3 menyala, pompa menyiram; status `MENYIRAM - Tanah Kering`; berhenti saat tanah basah |
+| TC-05 | D.2, D.5 | Kurangi air gelas hingga < 15% saat tanah kering | Pompa tidak menyala, buzzer + LED1 aktif, status kritis air habis |
+| TC-06 | D.2, D.5 | Tutup LDR | Cahaya < 35%, LED2 menyala |
+| TC-07 | D.2, D.5 | Hangatkan DHT11 hingga > 31 °C | LED4 menyala, status suhu tinggi; ≥ 33 °C atau suhu tinggi + tanah kering → alarm kritis |
+| TC-08 | D.4, B.4 | MANUAL lalu tekan tombol web / Button2–4 | Aktuator merespons; tampilan web sama dengan kondisi fisik |
+
+### B. Checklist Pengumpulan
+
+| Butir | Item | Berkas |
+| :-: | :--- | :--- |
+| C.1 | Prototipe berfungsi | Trainer Kit + breadboard + pot + gelas air |
+| C.2 | Kode ESP32 | [smart_greenhouse_esp32.ino](../firmware/smart_greenhouse_esp32/smart_greenhouse_esp32.ino) |
+| C.2 | Kode web | [index.html](../web-dashboard/index.html), [style.css](../web-dashboard/style.css), [app.js](../web-dashboard/app.js) |
+| C.3 | Laporan: judul, latar, tujuan | [DRAFT_LAPORAN_UAS.md](./DRAFT_LAPORAN_UAS.md) |
+| C.3 | Alat dan bahan; diagram blok dan rangkaian | Bagian 4–5 dokumen ini |
+| C.3 | Alur kerja dan komunikasi data | Bagian 6–7 |
+| C.3 | Tampilan antarmuka | Screenshot dashboard |
+| C.3 | Hasil pengujian dan kesimpulan | Hasil `TC-01`–`TC-08` (diisi setelah uji fisik) |
+
+---
+
+## 11. Status Implementasi & Langkah Berikutnya
+
+> **Jujur soal status:** dokumen ini adalah **spesifikasi target v2.0**. Firmware, dashboard, dan laporan yang sudah ada masih berbasis v1.0 (masih memuat servo, PIR, MQ-2, BME280, serta teks status lama). Belum ada uji pada perangkat fisik.
+
+| Pekerjaan penyelarasan | Berkas |
+| :--- | :--- |
+| Sederhanakan data inti, ganti teks status, bersihkan OLED/web tertanam dari servo/PIR/MQ-2 | `firmware/.../smart_greenhouse_esp32.ino` |
+| Tonjolkan kartu tanah dan level air; ubah kartu servo menjadi indikator suhu tinggi; ringkas simulator | `web-dashboard/*` |
+| Selaraskan judul, diagram, alat bahan, dan laporan Word | `docs/DRAFT_LAPORAN_UAS.md`, `docs/generate_report_docx.py` |
+| Isi hasil uji TC-01–TC-08 setelah rangkaian dicoba | Laporan |
+

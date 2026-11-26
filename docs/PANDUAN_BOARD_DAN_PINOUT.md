@@ -24,8 +24,11 @@ Dokumen ini berisi pemetaan **100% sesuai nomor pin GPIO yang tercetak pada papa
 | **`Button2` (Kuning)** | Kiri bawah (tombol 2) | **`GPIO 25`** | Kontrol manual **Grow Light (`LED2`)** |
 | **`Button3` (Hijau)** | Kiri bawah (tombol 3) | **`GPIO 14`** | Kontrol manual **Pompa Air (`Relay 19` + `LED3`)** |
 | **`Button4` (Biru)** | Kiri bawah (tombol 4) | **`GPIO 12`** | Kontrol manual **Ventilasi (`Servo 23` + `LED4`)** |
-| **Sensor `PIR HC-SR501`** | Kanan tengah (kubah putih) | `GPIO 34` | Tersedia di board (opsional pengembangan deteksi hama/orang) |
-| **Layar `OLED 0.96"` & `BME280`** | Kanan atas & tengah | `SDA 21`, `SCL 22` | Tersedia di jalur `I2C` board |
+| **Layar `OLED 0.96"` (`SSD1306`)** | Kanan atas board | **`SDA 21`, `SCL 22`** (`I2C`) | **Aktif:** Menampilkan IP Address Wi-Fi, suhu, RH, cahaya, tanah, & status mode langsung di alat |
+| **Sensor `PIR HC-SR501`** | Kanan tengah (kubah putih) | **`GPIO 34`** | **Aktif:** Deteksi gerakan/keamanan area *greenhouse* (dapat dicabut untuk soket `Soil Moisture`) |
+| **Sensor `BME280`** | Tengah bawah board | **`SDA 21`, `SCL 22`** (`I2C`) | **Aktif:** Membaca tekanan udara barometrik (`hPa`) dengan *auto-fallback* |
+| **Sensor `HC-SR04`** | Kanan bawah board | **`Trig 5`, `Echo 18`** | **Aktif:** Memantau level air tandon (`%`) & proteksi pompa (`< 15%`) |
+| **Sensor `MQ-2`** | Tengah atas board | **`GPIO 36`** (`ADC1`) | **Aktif:** Deteksi kadar gas/asap (`>= 60%` memicu Servo ventilasi & Buzzer) |
 
 ---
 
@@ -62,10 +65,11 @@ Buka file [smart_greenhouse_esp32.ino](../firmware/smart_greenhouse_esp32/smart_
 3. Install 2 library wajib melalui **Sketch → Include Library → Manage Libraries...**:
    * **`DHT sensor library`** (oleh *Adafruit*)
    * **`Adafruit Unified Sensor`** (oleh *Adafruit*)
-4. Buka [smart_greenhouse_esp32.ino](../firmware/smart_greenhouse_esp32/smart_greenhouse_esp32.ino), lalu ubah `WIFI_SSID` dan `WIFI_PASSWORD` sesuai dengan **Hotspot HP / Wi-Fi Lokal** Anda.
+   *(Catatan: Layar OLED 0.96" I2C memakai `<Wire.h>` bawaan ESP32 sehingga tidak perlu install library OLED tambahan.)*
+4. Buka [smart_greenhouse_esp32.ino](../firmware/smart_greenhouse_esp32/smart_greenhouse_esp32.ino), lalu ubah `WIFI_SSID` dan `WIFI_PASSWORD` sesuai dengan **Hotspot HP / Wi-Fi Lokal** Anda (atau langsung pakai Wi-Fi AP cadangan `SmartGreenhouse-ESP32` sandi `12345678`).
 5. Colokkan kabel Micro-USB ke port ESP32, pilih **Port COM** yang muncul, lalu klik **Upload**.
-6. Buka **Serial Monitor** (kecepatan **`115200` baud**). Jika muncul pesan `[OK] Wi-Fi Terhubung!`, catat **IP Address ESP32** yang tampil (contoh: `192.168.43.105`).
-7. Buka [index.html](../web-dashboard/index.html) di browser laptop/HP yang tersambung ke Hotspot yang sama, klik **Live ESP32 (Wi-Fi Lokal)**, masukkan IP tersebut, lalu klik **Hubungkan**.
+6. Cek **IP Address ESP32** langsung di **Layar OLED 0.96"** pada board atau buka **Serial Monitor (`115200` baud)**.
+7. Buka [index.html](../web-dashboard/index.html) di browser laptop/HP yang tersambung ke Hotspot yang sama (atau ke Wi-Fi `SmartGreenhouse-ESP32`), klik **Live ESP32 (Wi-Fi Lokal)**, masukkan IP tersebut (atau klik tombol **`AP: 192.168.4.1`**), lalu klik **Hubungkan**.
 
 ---
 

@@ -2,175 +2,199 @@
   "use strict";
 
   const POLL_INTERVAL_MS = 2000;
+  const FETCH_TIMEOUT_MS = 1700;
   const MAX_HISTORY = 25;
 
-  const PRESETS = {
-    ideal: { temperature: 28.0, humidity: 65, light: 75, soil: 62 },
-    hot: { temperature: 32.5, humidity: 50, light: 90, soil: 55 },
-    dark: { temperature: 24.5, humidity: 78, light: 15, soil: 68 },
-    dry: { temperature: 29.5, humidity: 56, light: 70, soil: 25 },
-    critical: { temperature: 35.0, humidity: 42, light: 85, soil: 22 },
-  };
-
-  // State aplikasi
-  const urlParams = new URLSearchParams(window.location.search);
-  const presetParam = urlParams.get("preset");
-  const demoConnParam = urlParams.get("demoConn");
-  const hasUrlPreset = Boolean(presetParam && PRESETS[presetParam]);
-  const initialDemoEsp = demoConnParam === "esp";
-
+  // State murni Live ESP32 (TIDAK ADA mode simulasi / data palsu)
   const state = {
-    source: hasUrlPreset || initialDemoEsp ? "SIM" : localStorage.getItem("gh_source") || "SIM", // "SIM" | "ESP"
-    espIp: initialDemoEsp ? "192.168.43.105" : localStorage.getItem("gh_esp_ip") || "192.168.43.100",
-    demoConnEsp: initialDemoEsp,
-    connected: true,
-    mode: "AUTO",
-    alertLevel: "NORMAL",
-    systemStatus: "NORMAL - Kondisi Greenhouse Ideal",
-    soilSource: initialDemoEsp ? "EXTERNAL_ADC" : "SIMULATED",
-    servoAngle: 0,
-    deviceLabel: initialDemoEsp ? "IP: 192.168.43.105 | RSSI: -54 dBm" : "Virtual ESP32 (Demo)",
-    sensors: hasUrlPreset ? { ...PRESETS[presetParam] } : { ...PRESETS.ideal },
+    espIp: localStorage.getItem("gh_esp_ip") || "192.168.4.1",
+    apIp: "192.168.4.1",
+    rssi: null,
+    oledActive: false,
+    connected: false,
+    connecting: true,
+    hasData: false,
+    lastSyncTime: "--:--:--",
+    mode: null,
+    alertLevel: "OFFLINE",
+    systemStatus: "TIDAK ADA DATA - Menunggu data masuk dari ESP32",
+    soilPin: null,
+    dhtValid: false,
+    tankValid: false,
+    sensors: {
+      soil: null,
+      tankLevel: null,
+      lowTankAlert: false,
+      temperature: null,
+      humidity: null,
+      light: null,
+    },
     actuators: {
       pump: false,
-      fan: false,
       growLight: false,
+      fan: false, // Key JSON kompatibilitas PRD v2.0 -> Indikator Suhu Tinggi (LED4)
       buzzer: false,
     },
     thresholds: {
-      maxTemp: 31.0,
       minSoil: 40,
+      maxTemp: 31.0,
       minLight: 35,
     },
     history: [],
+    csvLogs: [],
+    eventLogs: [],
+    lastLoggedSignature: "",
   };
 
   let pollTimer = null;
   let isEditingThreshold = false;
+  let hoveredChartIndex = -1;
 
-  // Referensi elemen DOM
+  // Referensi DOM
   const el = {
     connectionBadge: document.getElementById("connectionBadge"),
     connectionText: document.getElementById("connectionText"),
     lastUpdateText: document.getElementById("lastUpdateText"),
     deviceInfoText: document.getElementById("deviceInfoText"),
+    btnThemeToggle: document.getElementById("btnThemeToggle"),
+    themeToggleLabel: document.getElementById("themeToggleLabel"),
 
-    btnSourceSim: document.getElementById("btnSourceSim"),
-    btnSourceEsp: document.getElementById("btnSourceEsp"),
     espConnectForm: document.getElementById("espConnectForm"),
     espIpInput: document.getElementById("espIpInput"),
+    btnUseApIp: document.getElementById("btnUseApIp"),
+    btnExportCsv: document.getElementById("btnExportCsv"),
+    connHelperText: document.getElementById("connHelperText"),
 
     statusBanner: document.getElementById("statusBanner"),
     statusIcon: document.getElementById("statusIcon"),
     systemStatusText: document.getElementById("systemStatusText"),
     currentModeBadge: document.getElementById("currentModeBadge"),
 
+    telemetryFrame: document.getElementById("telemetryFrame"),
+    valSoil: document.getElementById("valSoil"),
+    valTank: document.getElementById("valTank"),
     valTemp: document.getElementById("valTemp"),
     valHum: document.getElementById("valHum"),
     valLight: document.getElementById("valLight"),
-    valSoil: document.getElementById("valSoil"),
+    tankStateBadge: document.getElementById("tankStateBadge"),
+
+    barSoil: document.getElementById("barSoil"),
+    barTank: document.getElementById("barTank"),
     barTemp: document.getElementById("barTemp"),
     barHum: document.getElementById("barHum"),
     barLight: document.getElementById("barLight"),
-    barSoil: document.getElementById("barSoil"),
+
+    markSoil: document.getElementById("markSoil"),
+    markTank: document.getElementById("markTank"),
+    markTemp: document.getElementById("markTemp"),
+    markLight: document.getElementById("markLight"),
+
+    noteSoil: document.getElementById("noteSoil"),
+    noteTank: document.getElementById("noteTank"),
     noteTemp: document.getElementById("noteTemp"),
     noteLight: document.getElementById("noteLight"),
-    noteSoil: document.getElementById("noteSoil"),
     soilSourceTag: document.getElementById("soilSourceTag"),
 
+    oledStatusTag: document.getElementById("oledStatusTag"),
+    oledScreenPreview: document.getElementById("oledScreenPreview"),
+    eventLogList: document.getElementById("eventLogList"),
+
+    actuatorPanel: document.getElementById("actuatorPanel"),
     btnModeAuto: document.getElementById("btnModeAuto"),
     btnModeManual: document.getElementById("btnModeManual"),
     modeHint: document.getElementById("modeHint"),
 
     btnActPump: document.getElementById("btnActPump"),
-    btnActFan: document.getElementById("btnActFan"),
     btnActGrow: document.getElementById("btnActGrow"),
+    btnActFan: document.getElementById("btnActFan"),
     btnActBuzzer: document.getElementById("btnActBuzzer"),
-    servoAngleText: document.getElementById("servoAngleText"),
+    pumpDescText: document.getElementById("pumpDescText"),
     led4Indicator: document.getElementById("led4Indicator"),
 
     thresholdForm: document.getElementById("thresholdForm"),
-    inpMaxTemp: document.getElementById("inpMaxTemp"),
     inpMinSoil: document.getElementById("inpMinSoil"),
+    inpMaxTemp: document.getElementById("inpMaxTemp"),
     inpMinLight: document.getElementById("inpMinLight"),
-
-    simulatorPanel: document.getElementById("simulatorPanel"),
-    simBadgeState: document.getElementById("simBadgeState"),
-    simTemp: document.getElementById("simTemp"),
-    simHum: document.getElementById("simHum"),
-    simLight: document.getElementById("simLight"),
-    simSoil: document.getElementById("simSoil"),
-    simTempLabel: document.getElementById("simTempLabel"),
-    simHumLabel: document.getElementById("simHumLabel"),
-    simLightLabel: document.getElementById("simLightLabel"),
-    simSoilLabel: document.getElementById("simSoilLabel"),
+    btnSaveThreshold: document.getElementById("btnSaveThreshold"),
 
     sensorChart: document.getElementById("sensorChart"),
+    chartEmptyState: document.getElementById("chartEmptyState"),
+    chartTooltip: document.getElementById("chartTooltip"),
   };
 
   // =========================================================================
-  // LOGIKA EVALUASI SIMULASI (SAMA PERSIS DENGAN FIRMWARE ESP32)
+  // TEMA LIGHT / DARK
   // =========================================================================
-  function evaluateSimulationLogic() {
-    const { temperature, light, soil } = state.sensors;
-    const { maxTemp, minSoil, minLight } = state.thresholds;
+  function getCssToken(name, fallback) {
+    const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return val || fallback;
+  }
 
-    const highTemp = temperature > maxTemp;
-    const drySoil = soil < minSoil;
-    const lowLight = light < minLight;
-    const severeTemp = temperature >= maxTemp + 2.0;
-
-    if (state.mode === "AUTO") {
-      state.actuators.growLight = lowLight;
-      state.actuators.fan = highTemp;
-      state.actuators.pump = drySoil;
-      state.actuators.buzzer = severeTemp || (highTemp && drySoil);
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem("gh_theme", theme);
+    } catch (_e) {}
+    if (el.themeToggleLabel) {
+      el.themeToggleLabel.textContent = theme === "dark" ? "Light" : "Dark";
     }
-    state.servoAngle = state.actuators.fan ? 90 : 0;
+    drawChart();
+  }
 
-    if (severeTemp || (highTemp && drySoil)) {
-      state.alertLevel = "CRITICAL";
-      state.systemStatus = "KRITIS - Suhu Panas & Tanah Kering";
-    } else if (drySoil && lowLight) {
-      state.alertLevel = "ACTIVE";
-      state.systemStatus = "MENYIRAM & GROW LIGHT AKTIF - Tanah Kering & Cahaya Kurang";
-    } else if (drySoil) {
-      state.alertLevel = "ACTIVE";
-      state.systemStatus = "MENYIRAM - Tanah Kering";
-    } else if (highTemp) {
-      state.alertLevel = "ACTIVE";
-      state.systemStatus = "PENDINGINAN AKTIF - Suhu Tinggi (Ventilasi Servo Terbuka)";
-    } else if (lowLight) {
-      state.alertLevel = "ACTIVE";
-      state.systemStatus = "GROW LIGHT AKTIF - Cahaya Kurang";
-    } else {
-      state.alertLevel = "NORMAL";
-      state.systemStatus = "NORMAL - Kondisi Greenhouse Ideal";
-    }
-
-    const anyActuatorOn =
-      state.actuators.pump ||
-      state.actuators.fan ||
-      state.actuators.growLight ||
-      state.actuators.buzzer;
-
-    if (state.mode === "MANUAL" && anyActuatorOn && state.alertLevel === "NORMAL") {
-      state.alertLevel = "ACTIVE";
-      state.systemStatus = "KONTROL MANUAL AKTIF - Kondisi Lingkungan Ideal";
+  function initTheme() {
+    const current = document.documentElement.getAttribute("data-theme") || "light";
+    if (el.themeToggleLabel) {
+      el.themeToggleLabel.textContent = current === "dark" ? "Light" : "Dark";
     }
   }
 
   // =========================================================================
-  // KOMUNIKASI API ESP32 (WI-FI LOKAL)
+  // KOMUNIKASI LIVE HTTP REST API ESP32
   // =========================================================================
   function getEspBaseUrl() {
     const cleanIp = state.espIp.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
     return `http://${cleanIp}`;
   }
 
+  function formatTimeNow() {
+    return new Date().toLocaleTimeString("id-ID", { hour12: false });
+  }
+
+  function parseOptionalNumber(val) {
+    if (val === null || val === undefined || val === "") return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function setOfflineState(reasonText) {
+    const wasConnected = state.connected;
+    state.connected = false;
+    state.connecting = false;
+    state.oledActive = false;
+    state.alertLevel = "OFFLINE";
+    state.systemStatus = reasonText;
+
+    if (!state.hasData) {
+      state.mode = null;
+      state.sensors = {
+        soil: null,
+        tankLevel: null,
+        lowTankAlert: false,
+        temperature: null,
+        humidity: null,
+        light: null,
+      };
+    }
+
+    if (wasConnected) {
+      pushEventLog(`Koneksi ke ESP32 (${state.espIp}) terputus. Kontrol dikunci.`, "CRITICAL");
+    }
+    render();
+  }
+
   async function fetchEspStatus() {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 1700);
+    const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
     try {
       const response = await fetch(`${getEspBaseUrl()}/api/status`, {
@@ -184,128 +208,253 @@
       }
 
       const data = await response.json();
+      if (!data || typeof data !== "object" || !data.sensors) {
+        throw new Error("Payload JSON tidak valid");
+      }
+
+      const wasDisconnected = !state.connected;
       state.connected = true;
+      state.connecting = false;
+      state.hasData = true;
+      state.lastSyncTime = formatTimeNow();
+
       state.mode = data.mode || "AUTO";
       state.alertLevel = data.alertLevel || "NORMAL";
-      state.systemStatus = data.systemStatus || "NORMAL - Kondisi Greenhouse Ideal";
-      state.soilSource = data.soilSource || "SIMULATED";
-      state.deviceLabel = `IP: ${data.ip || state.espIp} | RSSI: ${data.rssi ?? "--"} dBm`;
+      state.systemStatus = data.systemStatus || "NORMAL - Tanaman Terpantau Baik";
+      state.apIp = data.apIp || "192.168.4.1";
+      state.rssi = parseOptionalNumber(data.rssi);
+      state.oledActive = Boolean(data.oledActive);
+      state.dhtValid = data.dhtValid !== false && parseOptionalNumber(data.sensors.temperature) !== null;
+      state.tankValid = data.tankValid !== false && parseOptionalNumber(data.sensors.tankLevel) !== null;
+      state.soilPin = parseOptionalNumber(data.soilPin);
 
-      if (data.sensors) {
-        state.sensors.temperature = Number(data.sensors.temperature ?? 0);
-        state.sensors.humidity = Number(data.sensors.humidity ?? 0);
-        state.sensors.light = Number(data.sensors.light ?? 0);
-        state.sensors.soil = Number(data.sensors.soil ?? 0);
-      }
+      state.sensors.soil = parseOptionalNumber(data.sensors.soil);
+      state.sensors.tankLevel = parseOptionalNumber(data.sensors.tankLevel);
+      state.sensors.lowTankAlert = Boolean(data.sensors.lowTankAlert);
+      state.sensors.temperature = parseOptionalNumber(data.sensors.temperature);
+      state.sensors.humidity = parseOptionalNumber(data.sensors.humidity);
+      state.sensors.light = parseOptionalNumber(data.sensors.light);
 
       if (data.actuators) {
         state.actuators.pump = Boolean(data.actuators.pump);
-        state.actuators.fan = Boolean(data.actuators.fan);
         state.actuators.growLight = Boolean(data.actuators.growLight);
+        state.actuators.fan = Boolean(data.actuators.fan);
         state.actuators.buzzer = Boolean(data.actuators.buzzer);
       }
-      state.servoAngle = Number(data.servoAngle ?? (state.actuators.fan ? 90 : 0));
 
       if (data.thresholds && !isEditingThreshold) {
-        state.thresholds.maxTemp = Number(data.thresholds.maxTemp ?? 31.0);
-        state.thresholds.minSoil = Number(data.thresholds.minSoil ?? 40);
-        state.thresholds.minLight = Number(data.thresholds.minLight ?? 35);
+        state.thresholds.maxTemp = parseOptionalNumber(data.thresholds.maxTemp) ?? 31.0;
+        state.thresholds.minSoil = parseOptionalNumber(data.thresholds.minSoil) ?? 40;
+        state.thresholds.minLight = parseOptionalNumber(data.thresholds.minLight) ?? 35;
       }
 
-      recordHistoryPoint();
+      if (wasDisconnected) {
+        pushEventLog(`Terhubung ke ESP32 (${data.ip || state.espIp}). Menerima data sensor.`, "NORMAL");
+      }
+
+      recordHistoryPoint(state.lastSyncTime);
+      trackStateTransitions();
       render();
     } catch (_err) {
       clearTimeout(timeoutId);
-      state.connected = false;
-      state.deviceLabel = `Gagal menjangkau ${state.espIp}`;
-      renderConnectionStatusOnly();
+      setOfflineState(
+        state.hasData
+          ? `KONEKSI TERPUTUS - Tidak ada data baru dari ${state.espIp}`
+          : `TIDAK ADA DATA - Gagal menjangkau ESP32 di ${state.espIp}`
+      );
     }
   }
 
   async function sendEspControl(params) {
+    if (!state.connected || !state.hasData) return;
     const query = new URLSearchParams(params).toString();
     try {
       const response = await fetch(`${getEspBaseUrl()}/api/control?${query}`, {
         method: "POST",
       });
-      if (response.ok) {
-        await fetchEspStatus();
-      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      await fetchEspStatus();
     } catch (_err) {
-      state.connected = false;
-      renderConnectionStatusOnly();
+      setOfflineState(`KONEKSI TERPUTUS - Perintah gagal dikirim ke ${state.espIp}`);
     }
   }
 
   async function sendEspThresholds(params) {
+    if (!state.connected || !state.hasData) return;
     const query = new URLSearchParams(params).toString();
     try {
       const response = await fetch(`${getEspBaseUrl()}/api/threshold?${query}`, {
         method: "POST",
       });
-      if (response.ok) {
-        await fetchEspStatus();
-      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      pushEventLog(
+        `Threshold NVS diperbarui: Tanah < ${params.minSoil}%, Suhu > ${params.maxTemp} C, Cahaya < ${params.minLight}%`,
+        "NORMAL"
+      );
+      await fetchEspStatus();
     } catch (_err) {
-      state.connected = false;
-      renderConnectionStatusOnly();
+      setOfflineState(`KONEKSI TERPUTUS - Threshold gagal disimpan ke ${state.espIp}`);
     }
   }
 
   // =========================================================================
-  // RIWAYAT & GRAFIK REAL-TIME (HTML5 CANVAS OFFLINE)
+  // RIWAYAT, LOG & EKSPOR CSV (HANYA DATA ASLI ESP32)
   // =========================================================================
-  function formatTimeNow() {
-    const now = new Date();
-    return now.toLocaleTimeString("id-ID", { hour12: false });
-  }
-
-  function recordHistoryPoint() {
-    state.history.push({
-      time: formatTimeNow(),
+  function recordHistoryPoint(timeStr) {
+    const point = {
+      time: timeStr,
+      soil: state.sensors.soil,
+      tankLevel: state.sensors.tankLevel,
       temperature: state.sensors.temperature,
       humidity: state.sensors.humidity,
       light: state.sensors.light,
-      soil: state.sensors.soil,
-    });
+    };
+    state.history.push(point);
     if (state.history.length > MAX_HISTORY) {
       state.history.shift();
     }
+
+    state.csvLogs.push({
+      time: timeStr,
+      mode: state.mode,
+      soil: state.sensors.soil,
+      tankLevel: state.sensors.tankLevel,
+      temperature: state.sensors.temperature,
+      humidity: state.sensors.humidity,
+      light: state.sensors.light,
+      pump: state.actuators.pump ? "ON" : "OFF",
+      growLight: state.actuators.growLight ? "ON" : "OFF",
+      tempIndicator: state.actuators.fan ? "ON" : "OFF",
+      buzzer: state.actuators.buzzer ? "ON" : "OFF",
+      systemStatus: state.systemStatus,
+    });
+    if (state.csvLogs.length > 1000) {
+      state.csvLogs.shift();
+    }
   }
 
-  function seedHistoryPoints() {
-    state.history = [];
-    const base = state.sensors;
-    const nowMs = Date.now();
-    const offsets = [
-      { t: -0.4, h: 1.5, l: -3, s: 2 },
-      { t: -0.3, h: 1.0, l: -2, s: 1 },
-      { t: -0.2, h: 0.8, l: -1, s: 2 },
-      { t: -0.3, h: 1.2, l: 2, s: 1 },
-      { t: -0.1, h: 0.5, l: 1, s: 0 },
-      { t: 0.1, h: -0.4, l: -2, s: 1 },
-      { t: 0.2, h: -0.6, l: -1, s: -1 },
-      { t: 0.1, h: -0.2, l: 2, s: 1 },
-      { t: -0.1, h: 0.3, l: 1, s: 0 },
-      { t: 0.2, h: -0.5, l: -1, s: -1 },
-      { t: 0.1, h: -0.2, l: 1, s: 0 },
-      { t: 0.0, h: 0.0, l: 0, s: 0 },
-    ];
-    offsets.forEach((off, idx) => {
-      const ts = new Date(nowMs - (offsets.length - 1 - idx) * POLL_INTERVAL_MS);
-      state.history.push({
-        time: ts.toLocaleTimeString("id-ID", { hour12: false }),
-        temperature: Number(Math.max(0, Math.min(100, base.temperature + off.t)).toFixed(1)),
-        humidity: Number(Math.max(0, Math.min(100, base.humidity + off.h)).toFixed(1)),
-        light: Math.round(Math.max(0, Math.min(100, base.light + off.l))),
-        soil: Math.round(Math.max(0, Math.min(100, base.soil + off.s))),
-      });
+  function exportCsvLogs() {
+    if (state.csvLogs.length === 0) return;
+
+    const header = [
+      "Waktu",
+      "Mode",
+      "Kelembapan Tanah (%)",
+      "Level Air Wadah (%)",
+      "Suhu Udara (C)",
+      "Kelembapan Udara (%RH)",
+      "Intensitas Cahaya (%)",
+      "Pompa (Relay 19)",
+      "Grow Light (LED2)",
+      "Indikator Suhu (LED4)",
+      "Alarm Buzzer (13)",
+      "Status Sistem",
+    ].join(",");
+
+    const escapeCsv = (val) => `"${String(val).replace(/"/g, '""')}"`;
+    const fmt = (v, dec = 0) => (v === null || v === undefined ? "" : Number(v).toFixed(dec));
+
+    const rows = state.csvLogs.map((r) =>
+      [
+        r.time,
+        r.mode,
+        fmt(r.soil, 0),
+        fmt(r.tankLevel, 0),
+        fmt(r.temperature, 1),
+        fmt(r.humidity, 1),
+        fmt(r.light, 0),
+        r.pump,
+        r.growLight,
+        r.tempIndicator,
+        r.buzzer,
+        escapeCsv(r.systemStatus),
+      ].join(",")
+    );
+
+    const csvContent = "\uFEFF" + [header, ...rows].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "log_penyiraman_greenhouse.csv";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  function pushEventLog(message, level = "INFO") {
+    state.eventLogs.unshift({
+      time: formatTimeNow(),
+      message,
+      level,
+    });
+    if (state.eventLogs.length > 20) {
+      state.eventLogs.pop();
+    }
+    renderEventLogs();
+  }
+
+  function renderEventLogs() {
+    if (!el.eventLogList) return;
+    el.eventLogList.innerHTML = "";
+
+    if (state.eventLogs.length === 0) {
+      const li = document.createElement("li");
+      li.className = "log-empty";
+      li.textContent = "Belum ada aktivitas. Menunggu koneksi ESP32.";
+      el.eventLogList.appendChild(li);
+      return;
+    }
+
+    state.eventLogs.forEach((entry) => {
+      const li = document.createElement("li");
+      li.className = entry.level;
+      const ts = document.createElement("span");
+      ts.className = "event-log-time";
+      ts.textContent = `[${entry.time}]`;
+      li.appendChild(ts);
+      li.appendChild(document.createTextNode(entry.message));
+      el.eventLogList.appendChild(li);
     });
   }
 
+  function trackStateTransitions() {
+    const sig = [
+      state.mode,
+      state.alertLevel,
+      state.systemStatus,
+      state.actuators.pump,
+      state.actuators.growLight,
+      state.actuators.fan,
+      state.actuators.buzzer,
+      state.sensors.lowTankAlert,
+    ].join("|");
+
+    if (sig === state.lastLoggedSignature) return;
+    state.lastLoggedSignature = sig;
+
+    const activeList = [];
+    if (state.actuators.pump) activeList.push("Pompa ON");
+    if (state.actuators.growLight) activeList.push("GrowLight ON");
+    if (state.actuators.fan) activeList.push("LED4 Suhu ON");
+    if (state.actuators.buzzer) activeList.push("Alarm ON");
+    const actText = activeList.length ? ` | ${activeList.join(", ")}` : "";
+
+    pushEventLog(`[${state.mode}] ${state.systemStatus}${actText}`, state.alertLevel);
+  }
+
+  // =========================================================================
+  // GRAFIK KANVAS OFFLINE (HANYA MENGGAMBAR JIKA ADA DATA MASUK)
+  // =========================================================================
   function drawChart() {
     const canvas = el.sensorChart;
     if (!canvas) return;
+
+    const pts = state.history;
+    if (el.chartEmptyState) {
+      el.chartEmptyState.hidden = pts.length > 0;
+    }
 
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
@@ -313,27 +462,44 @@
 
     canvas.width = Math.floor(rect.width * dpr);
     canvas.height = Math.floor(rect.height * dpr);
-
     const ctx = canvas.getContext("2d");
     ctx.scale(dpr, dpr);
 
     const width = rect.width;
     const height = rect.height;
-    const pad = { top: 18, right: 30, bottom: 28, left: 36 };
+    ctx.clearRect(0, 0, width, height);
+
+    if (pts.length === 0) {
+      if (el.chartTooltip) el.chartTooltip.hidden = true;
+      return;
+    }
+
+    const pad = { top: 18, right: 34, bottom: 26, left: 36 };
     const plotW = width - pad.left - pad.right;
     const plotH = height - pad.top - pad.bottom;
 
-    ctx.clearRect(0, 0, width, height);
+    const colBorder = getCssToken("--border", "#d3dad2");
+    const colMuted = getCssToken("--text-muted", "#5d6a62");
+    const colText = getCssToken("--text-main", "#141916");
 
-    // Grid horizontal & label sumbu Y (0 - 100)
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "11px Segoe UI, sans-serif";
+    const seriesList = [
+      { key: "soil", color: getCssToken("--series-soil", "#15613e") },
+      { key: "tankLevel", color: getCssToken("--series-tank", "#0e7490") },
+      { key: "temperature", color: getCssToken("--series-temp", "#c84b31") },
+      { key: "humidity", color: getCssToken("--series-hum", "#26659e") },
+      { key: "light", color: getCssToken("--series-light", "#b07414") },
+    ];
+
+    // Grid horizontal 0 - 100
+    ctx.strokeStyle = colBorder;
+    ctx.lineWidth = 1;
+    ctx.fillStyle = colMuted;
+    ctx.font = "10.5px Consolas, ui-monospace, monospace";
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
 
     for (let v = 0; v <= 100; v += 20) {
-      const y = pad.top + plotH - (v / 100) * plotH;
+      const y = Math.round(pad.top + plotH - (v / 100) * plotH) + 0.5;
       ctx.beginPath();
       ctx.moveTo(pad.left, y);
       ctx.lineTo(width - pad.right, y);
@@ -341,10 +507,25 @@
       ctx.fillText(String(v), pad.left - 8, y);
     }
 
-    const pts = state.history;
-    if (pts.length === 0) return;
+    // Garis referensi threshold tanah min
+    const minSoilY = Math.round(pad.top + plotH - (state.thresholds.minSoil / 100) * plotH) + 0.5;
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = seriesList[0].color;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, minSoilY);
+    ctx.lineTo(width - pad.right, minSoilY);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = seriesList[0].color;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`${state.thresholds.minSoil}%`, width - pad.right + 4, minSoilY);
 
     // Label waktu sumbu X
+    ctx.fillStyle = colMuted;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     const stepX = pts.length > 1 ? plotW / (pts.length - 1) : plotW;
@@ -357,242 +538,351 @@
       }
     });
 
-    const seriesList = [
-      { key: "temperature", color: "#fb923c" },
-      { key: "humidity", color: "#38bdf8" },
-      { key: "light", color: "#facc15" },
-      { key: "soil", color: "#4ade80" },
-    ];
-
+    // Gambar 5 garis seri sensor
     seriesList.forEach(({ key, color }) => {
       ctx.strokeStyle = color;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2;
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
       ctx.beginPath();
 
+      let started = false;
+      let lastX = null;
+      let lastY = null;
+
       pts.forEach((p, i) => {
-        const val = Math.max(0, Math.min(100, p[key]));
+        if (p[key] === null || p[key] === undefined) {
+          started = false;
+          return;
+        }
+        const val = Math.max(0, Math.min(100, Number(p[key])));
         const x = pts.length === 1 ? pad.left + plotW / 2 : pad.left + i * stepX;
         const y = pad.top + plotH - (val / 100) * plotH;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+        lastX = x;
+        lastY = y;
       });
       ctx.stroke();
 
-      // Titik data terbaru
-      const last = pts[pts.length - 1];
-      const lx = pts.length === 1 ? pad.left + plotW / 2 : pad.left + (pts.length - 1) * stepX;
-      const ly = pad.top + plotH - (Math.max(0, Math.min(100, last[key])) / 100) * plotH;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(lx, ly, 3.8, 0, Math.PI * 2);
-      ctx.fill();
+      if (lastX !== null && lastY !== null) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(lastX, lastY, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     });
+
+    // Crosshair hover
+    if (hoveredChartIndex >= 0 && hoveredChartIndex < pts.length) {
+      const hx =
+        pts.length === 1
+          ? pad.left + plotW / 2
+          : pad.left + hoveredChartIndex * stepX;
+      const pt = pts[hoveredChartIndex];
+
+      ctx.save();
+      ctx.strokeStyle = colText;
+      ctx.globalAlpha = 0.3;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(hx, pad.top);
+      ctx.lineTo(hx, pad.top + plotH);
+      ctx.stroke();
+      ctx.restore();
+
+      seriesList.forEach(({ key, color }) => {
+        if (pt[key] === null || pt[key] === undefined) return;
+        const hy = pad.top + plotH - (Math.max(0, Math.min(100, Number(pt[key]))) / 100) * plotH;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      if (el.chartTooltip) {
+        const fmt = (v, unit, dec = 0) => (v === null || v === undefined ? "--" : `${Number(v).toFixed(dec)} ${unit}`);
+        el.chartTooltip.hidden = false;
+        el.chartTooltip.innerHTML =
+          `<div><strong>${pt.time}</strong></div>` +
+          `<div>Tanah: ${fmt(pt.soil, "%")}</div>` +
+          `<div>Air: ${fmt(pt.tankLevel, "%")}</div>` +
+          `<div>Suhu: ${fmt(pt.temperature, "&deg;C", 1)}</div>` +
+          `<div>Udara: ${fmt(pt.humidity, "%RH", 1)}</div>` +
+          `<div>Cahaya: ${fmt(pt.light, "%")}</div>`;
+      }
+    } else if (el.chartTooltip) {
+      el.chartTooltip.hidden = true;
+    }
   }
 
   // =========================================================================
   // RENDER ANTARMUKA PENGGUNA
   // =========================================================================
-  function renderConnectionStatusOnly() {
-    el.connectionBadge.className = "conn-badge";
-    if (state.source === "SIM" && !state.demoConnEsp) {
-      el.connectionBadge.classList.add("sim");
-      el.connectionText.textContent = "MODE SIMULASI";
-      el.led4Indicator.className = "act-badge on";
-      el.led4Indicator.textContent = "SIMULASI";
-    } else if (state.connected) {
-      el.connectionBadge.classList.add("online");
-      el.connectionText.textContent = "TERHUBUNG KE ESP32";
-      el.led4Indicator.className = "act-badge on";
-      el.led4Indicator.textContent = "ONLINE";
-    } else {
-      el.connectionBadge.classList.add("offline");
-      el.connectionText.textContent = "TERPUTUS";
-      el.led4Indicator.className = "act-badge off";
-      el.led4Indicator.textContent = "OFFLINE";
+  function renderOledPreview() {
+    if (!el.oledScreenPreview) return;
+
+    if (!state.connected || !state.hasData) {
+      el.oledStatusTag.textContent = "OFFLINE";
+      el.oledScreenPreview.textContent = [
+        "ESP32 TIDAK TERHUBUNG",
+        `Target: ${state.espIp}`,
+        "Menunggu respons",
+        "GET /api/status ...",
+      ].join("\n");
+      return;
     }
 
-    el.deviceInfoText.textContent = state.deviceLabel;
+    el.oledStatusTag.textContent = state.oledActive ? "I2C AKTIF" : "I2C OFF";
+    const rssiText = state.rssi !== null && state.rssi !== 0 ? `${state.rssi}dBm` : "";
+    const tnh = state.sensors.soil !== null ? String(Math.round(state.sensors.soil)).padStart(3, " ") + "%" : " --";
+    const air = state.sensors.tankLevel !== null ? String(Math.round(state.sensors.tankLevel)).padStart(3, " ") + "%" : " --";
+    const suhu = state.sensors.temperature !== null ? state.sensors.temperature.toFixed(1) + "C" : " -- ";
+    const rh = state.sensors.humidity !== null ? Math.round(state.sensors.humidity) + "%" : "--";
+    const chya = state.sensors.light !== null ? String(Math.round(state.sensors.light)).padStart(3, " ") + "%" : " --";
+    const pmp = state.actuators.pump ? "ON " : "OFF";
+    const grw = state.actuators.growLight ? "ON " : "OFF";
+
+    el.oledScreenPreview.textContent = [
+      "GREENHOUSE ESP32 V4",
+      `IP: ${state.espIp}`,
+      `AP:${state.apIp} ${rssiText}`.trim(),
+      `Tnh:${tnh} Air:${air}`,
+      `Suhu:${suhu} RH:${rh}`,
+      `Cahaya:${chya}`,
+      `Pmp:${pmp} Grw:${grw}`,
+      `${(state.mode || "AUTO").padEnd(6, " ")} | ${state.alertLevel}`,
+    ].join("\n");
   }
 
-  function updateActuatorButton(button, isOn, isAlert = false) {
-    button.classList.toggle("on", isOn);
+  function updateActuatorButton(button, isOn, enabled, isAlert = false) {
+    button.disabled = !enabled;
+    button.classList.toggle("on", enabled && isOn);
     button.classList.toggle("alert", isAlert);
+    button.setAttribute("aria-pressed", String(enabled && isOn));
     const label = button.querySelector(".act-state");
-    if (label) label.textContent = isOn ? "ON" : "OFF";
+    if (label) label.textContent = enabled ? (isOn ? "ON" : "OFF") : "--";
   }
 
   function render() {
-    renderConnectionStatusOnly();
+    const isLive = state.connected && state.hasData;
 
-    el.lastUpdateText.textContent = formatTimeNow();
-    const isEspUi = state.source === "ESP" || state.demoConnEsp;
-    el.btnSourceSim.classList.toggle("active", !isEspUi);
-    el.btnSourceEsp.classList.toggle("active", isEspUi);
+    // 1) Topbar Connection Badge & Meta
+    el.connectionBadge.className = "conn-badge";
+    if (isLive) {
+      el.connectionBadge.classList.add("online");
+      el.connectionText.textContent = "TERHUBUNG KE ESP32";
+      el.deviceInfoText.textContent =
+        state.rssi !== null && state.rssi !== 0
+          ? `${state.espIp} | ${state.rssi} dBm`
+          : `${state.espIp} (AP)`;
+      el.connHelperText.textContent = `Tersambung ke ${getEspBaseUrl()}/api/status (pembaruan otomatis tiap 2 detik).`;
+    } else if (state.connecting) {
+      el.connectionBadge.classList.add("connecting");
+      el.connectionText.textContent = "MENGHUBUNGKAN";
+      el.deviceInfoText.textContent = `Memanggil ${state.espIp}...`;
+      el.connHelperText.textContent = `Mencoba membaca data dari ${getEspBaseUrl()}/api/status...`;
+    } else {
+      el.connectionBadge.classList.add("offline");
+      el.connectionText.textContent = "TERPUTUS";
+      el.deviceInfoText.textContent = `Tidak terjangkau (${state.espIp})`;
+      el.connHelperText.textContent = `Pastikan laptop/HP terhubung ke Wi-Fi yang sama dengan ESP32 atau ke AP SmartGreenhouse-ESP32 (192.168.4.1).`;
+    }
+    el.lastUpdateText.textContent = state.lastSyncTime;
 
-    // Simulator panel visual state
-    const isSim = state.source === "SIM" && !state.demoConnEsp;
-    el.simulatorPanel.classList.toggle("disabled", !isSim);
-    el.simBadgeState.textContent = isSim
-      ? "Aktif di Mode Simulasi"
-      : "Nonaktif saat Live ESP32 (Gunakan sensor fisik)";
-
-    // Status Banner
-    el.statusBanner.className = `status-banner ${state.alertLevel}`;
+    // 2) Status Banner
+    el.statusBanner.className = `status-banner ${isLive ? state.alertLevel : "OFFLINE"}`;
+    el.statusIcon.textContent = !isLive
+      ? "OFFLINE"
+      : state.alertLevel === "CRITICAL"
+      ? "KRITIS"
+      : state.alertLevel === "ACTIVE"
+      ? "AKTIF"
+      : "NORMAL";
     el.systemStatusText.textContent = state.systemStatus;
-    el.currentModeBadge.textContent = state.mode;
-    el.statusIcon.textContent =
-      state.alertLevel === "CRITICAL" ? "🚨" : state.alertLevel === "ACTIVE" ? "⚙️" : "✅";
+    el.currentModeBadge.textContent = isLive && state.mode ? state.mode : "--";
 
-    // Sensor Cards
-    const { temperature, humidity, light, soil } = state.sensors;
-    el.valTemp.textContent = temperature.toFixed(1);
-    el.valHum.textContent = humidity.toFixed(1);
-    el.valLight.textContent = Math.round(light);
-    el.valSoil.textContent = Math.round(soil);
+    // 3) 5 Sensor Inti (tampilkan "--" jika tidak ada data masuk)
+    el.telemetryFrame.classList.toggle("is-offline", !isLive);
 
-    el.barTemp.style.width = `${Math.max(0, Math.min(100, (temperature / 50) * 100))}%`;
-    el.barHum.style.width = `${Math.max(0, Math.min(100, humidity))}%`;
-    el.barLight.style.width = `${Math.max(0, Math.min(100, light))}%`;
-    el.barSoil.style.width = `${Math.max(0, Math.min(100, soil))}%`;
+    const s = state.sensors;
+    const showSoil = isLive && s.soil !== null;
+    const showTank = isLive && s.tankLevel !== null;
+    const showTemp = isLive && s.temperature !== null;
+    const showHum = isLive && s.humidity !== null;
+    const showLight = isLive && s.light !== null;
 
-    el.noteTemp.innerHTML = `Batas Panas: &gt; ${state.thresholds.maxTemp.toFixed(1)} &deg;C`;
-    el.noteLight.textContent = `Batas Gelap: < ${state.thresholds.minLight}%`;
-    el.noteSoil.textContent = `Batas Kering: < ${state.thresholds.minSoil}%`;
-    el.soilSourceTag.textContent =
-      state.soilSource === "EXTERNAL_ADC" || state.demoConnEsp ? "POT / ADC1" : "SIMULASI";
+    el.valSoil.textContent = showSoil ? Math.round(s.soil) : "--";
+    el.valTank.textContent = showTank ? Math.round(s.tankLevel) : "--";
+    el.valTemp.textContent = showTemp ? s.temperature.toFixed(1) : "--";
+    el.valHum.textContent = showHum ? s.humidity.toFixed(1) : "--";
+    el.valLight.textContent = showLight ? Math.round(s.light) : "--";
 
-    // Mode Buttons
-    el.btnModeAuto.classList.toggle("active", state.mode === "AUTO");
-    el.btnModeManual.classList.toggle("active", state.mode === "MANUAL");
-    el.modeHint.innerHTML =
-      state.mode === "AUTO"
-        ? "Mode <strong>AUTO</strong> aktif: aktuator bekerja otomatis berdasarkan pembacaan sensor. Klik tombol aktuator mana saja atau pilih <strong>MANUAL</strong> untuk kendali langsung."
-        : "Mode <strong>MANUAL</strong> aktif: Anda mengendalikan Relay Pompa (19), Servo Ventilasi (23), LED2 Grow Light (2), dan Buzzer (13) secara langsung dari Web maupun Button1&ndash;4.";
+    el.barSoil.style.width = showSoil ? `${Math.max(0, Math.min(100, s.soil))}%` : "0%";
+    el.barTank.style.width = showTank ? `${Math.max(0, Math.min(100, s.tankLevel))}%` : "0%";
+    el.barTemp.style.width = showTemp ? `${Math.max(0, Math.min(100, (s.temperature / 50) * 100))}%` : "0%";
+    el.barHum.style.width = showHum ? `${Math.max(0, Math.min(100, s.humidity))}%` : "0%";
+    el.barLight.style.width = showLight ? `${Math.max(0, Math.min(100, s.light))}%` : "0%";
 
-    // Actuator States
-    updateActuatorButton(el.btnActPump, state.actuators.pump);
-    updateActuatorButton(el.btnActFan, state.actuators.fan);
-    updateActuatorButton(el.btnActGrow, state.actuators.growLight);
-    updateActuatorButton(el.btnActBuzzer, state.actuators.buzzer, true);
-    if (el.servoAngleText) {
-      el.servoAngleText.textContent = `${state.servoAngle}° (${state.actuators.fan ? "Terbuka" : "Tertutup"})`;
+    el.markSoil.style.left = `${Math.max(0, Math.min(100, state.thresholds.minSoil))}%`;
+    el.markTank.style.left = "15%";
+    el.markTemp.style.left = `${Math.max(0, Math.min(100, (state.thresholds.maxTemp / 50) * 100))}%`;
+    el.markLight.style.left = `${Math.max(0, Math.min(100, state.thresholds.minLight))}%`;
+
+    el.noteSoil.textContent = `Batas penyiraman: < ${state.thresholds.minSoil}%`;
+    el.noteTemp.innerHTML = `Batas suhu tinggi: &gt; ${state.thresholds.maxTemp.toFixed(1)} &deg;C`;
+    el.noteLight.textContent = `Batas grow light: < ${state.thresholds.minLight}%`;
+
+    if (state.soilPin === 34) {
+      el.soilSourceTag.textContent = "PROBE / GPIO 34";
+    } else if (state.soilPin === 35) {
+      el.soilSourceTag.textContent = "POT / GPIO 35";
+    } else {
+      el.soilSourceTag.textContent = "GPIO 34 / 35";
     }
 
-    // Threshold inputs (hanya sync jika tidak sedang diketik)
-    if (!isEditingThreshold) {
-      el.inpMaxTemp.value = state.thresholds.maxTemp.toFixed(1);
+    if (!isLive) {
+      el.tankStateBadge.textContent = "TIDAK ADA DATA";
+      el.tankStateBadge.className = "inline-state mono";
+    } else if (!showTank) {
+      el.tankStateBadge.textContent = "SENSOR N/A";
+      el.tankStateBadge.className = "inline-state mono warn";
+    } else if (s.tankLevel < 15) {
+      el.tankStateBadge.textContent = "AIR HABIS (CUT-OFF)";
+      el.tankStateBadge.className = "inline-state mono warn";
+    } else if (s.tankLevel < 30) {
+      el.tankStateBadge.textContent = "SEGERA ISI";
+      el.tankStateBadge.className = "inline-state mono warn";
+    } else {
+      el.tankStateBadge.textContent = "AIR AMAN";
+      el.tankStateBadge.className = "inline-state mono ok";
+    }
+
+    // 4) Kunci seluruh kontrol saat tidak ada data / ESP32 terputus
+    el.actuatorPanel.classList.toggle("is-locked", !isLive);
+    el.btnModeAuto.disabled = !isLive;
+    el.btnModeManual.disabled = !isLive;
+    el.btnModeAuto.classList.toggle("active", isLive && state.mode === "AUTO");
+    el.btnModeManual.classList.toggle("active", isLive && state.mode === "MANUAL");
+
+    if (!isLive) {
+      el.modeHint.textContent =
+        "Kontrol dinonaktifkan karena tidak ada data yang masuk dari ESP32. Hubungkan perangkat terlebih dahulu.";
+    } else if (state.mode === "AUTO") {
+      el.modeHint.innerHTML =
+        "Mode <strong>AUTO</strong> aktif: pompa, grow light, indikator suhu, dan alarm bekerja otomatis berdasarkan 5 sensor inti.";
+    } else {
+      el.modeHint.innerHTML =
+        "Mode <strong>MANUAL</strong> aktif: kendali langsung dari Web atau Button1-4. Proteksi pompa kering (&lt; 15%) tetap berlaku.";
+    }
+
+    const pumpBlockedByEmptyTank = isLive && state.sensors.lowTankAlert;
+    el.pumpDescText.textContent = pumpBlockedByEmptyTank
+      ? "Proteksi aktif: air wadah < 15%, pompa dipaksa OFF untuk mencegah kerusakan."
+      : "Aktif otomatis saat tanah kering dan air wadah >= 15%.";
+
+    updateActuatorButton(el.btnActPump, state.actuators.pump, isLive && !pumpBlockedByEmptyTank);
+    if (pumpBlockedByEmptyTank) {
+      el.btnActPump.querySelector(".act-state").textContent = "CUT-OFF";
+    }
+    updateActuatorButton(el.btnActGrow, state.actuators.growLight, isLive);
+    updateActuatorButton(el.btnActFan, state.actuators.fan, isLive);
+    updateActuatorButton(el.btnActBuzzer, state.actuators.buzzer, isLive, true);
+
+    el.led4Indicator.className = `act-badge mono ${isLive ? "on" : "off"}`;
+    el.led4Indicator.textContent = isLive ? "ONLINE" : "OFFLINE";
+
+    // Threshold form
+    el.inpMinSoil.disabled = !isLive;
+    el.inpMaxTemp.disabled = !isLive;
+    el.inpMinLight.disabled = !isLive;
+    el.btnSaveThreshold.disabled = !isLive;
+
+    if (isLive && !isEditingThreshold) {
       el.inpMinSoil.value = state.thresholds.minSoil;
+      el.inpMaxTemp.value = state.thresholds.maxTemp.toFixed(1);
       el.inpMinLight.value = state.thresholds.minLight;
+    } else if (!isLive && !state.hasData) {
+      el.inpMinSoil.value = "";
+      el.inpMaxTemp.value = "";
+      el.inpMinLight.value = "";
     }
 
-    // Sync slider simulasi
-    el.simTemp.value = temperature;
-    el.simHum.value = humidity;
-    el.simLight.value = light;
-    el.simSoil.value = soil;
-    el.simTempLabel.innerHTML = `${temperature.toFixed(1)} &deg;C`;
-    el.simHumLabel.textContent = `${Math.round(humidity)} % RH`;
-    el.simLightLabel.textContent = `${Math.round(light)} %`;
-    el.simSoilLabel.textContent = `${Math.round(soil)} %`;
+    // Export CSV aktif hanya bila sudah ada data rekaman asli dari ESP32
+    el.btnExportCsv.disabled = state.csvLogs.length === 0;
 
+    renderOledPreview();
     drawChart();
   }
 
   // =========================================================================
-  // LOOP POLLING & PERPINDAHAN SUMBER DATA
+  // LOOP POLLING LIVE ESP32
   // =========================================================================
-  function startLoop() {
+  function startPolling() {
     if (pollTimer) clearInterval(pollTimer);
-
-    if (state.source === "SIM") {
-      state.connected = true;
-      state.soilSource = state.demoConnEsp ? "EXTERNAL_ADC" : "SIMULATED";
-      state.deviceLabel = state.demoConnEsp
-        ? "IP: 192.168.43.105 | RSSI: -54 dBm"
-        : "Virtual ESP32 (Demo)";
-      evaluateSimulationLogic();
-      if (state.history.length === 0) {
-        seedHistoryPoints();
-      } else {
-        recordHistoryPoint();
-      }
-      render();
-
-      pollTimer = setInterval(() => {
-        recordHistoryPoint();
-        render();
-      }, POLL_INTERVAL_MS);
-    } else {
-      state.deviceLabel = `Menghubungi ${state.espIp}...`;
-      renderConnectionStatusOnly();
-      fetchEspStatus();
-      pollTimer = setInterval(fetchEspStatus, POLL_INTERVAL_MS);
-    }
+    state.connecting = true;
+    render();
+    fetchEspStatus();
+    pollTimer = setInterval(fetchEspStatus, POLL_INTERVAL_MS);
   }
 
-  function switchSource(nextSource) {
-    state.demoConnEsp = false;
-    state.source = nextSource;
-    localStorage.setItem("gh_source", nextSource);
+  function connectToIp(ip) {
+    const clean = ip.trim();
+    if (!clean) return;
+    state.espIp = clean;
+    try {
+      localStorage.setItem("gh_esp_ip", clean);
+    } catch (_e) {}
+    state.hasData = false;
+    state.connected = false;
     state.history = [];
-    startLoop();
+    state.csvLogs = [];
+    state.lastLoggedSignature = "";
+    el.espIpInput.value = clean;
+    startPolling();
   }
 
   // =========================================================================
   // EVENT LISTENERS
   // =========================================================================
-  el.btnSourceSim.addEventListener("click", () => switchSource("SIM"));
-  el.btnSourceEsp.addEventListener("click", () => switchSource("ESP"));
-
   el.espConnectForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const ip = el.espIpInput.value.trim();
-    if (!ip) return;
-    state.espIp = ip;
-    localStorage.setItem("gh_esp_ip", ip);
-    switchSource("ESP");
+    connectToIp(el.espIpInput.value);
   });
 
+  if (el.btnUseApIp) {
+    el.btnUseApIp.addEventListener("click", () => connectToIp("192.168.4.1"));
+  }
+
+  if (el.btnExportCsv) {
+    el.btnExportCsv.addEventListener("click", exportCsvLogs);
+  }
+
   el.btnModeAuto.addEventListener("click", () => {
-    if (state.source === "SIM") {
-      state.mode = "AUTO";
-      evaluateSimulationLogic();
-      render();
-    } else {
-      sendEspControl({ mode: "AUTO" });
-    }
+    if (!state.connected) return;
+    sendEspControl({ mode: "AUTO" });
   });
 
   el.btnModeManual.addEventListener("click", () => {
-    if (state.source === "SIM") {
-      state.mode = "MANUAL";
-      evaluateSimulationLogic();
-      render();
-    } else {
-      sendEspControl({ mode: "MANUAL" });
-    }
+    if (!state.connected) return;
+    sendEspControl({ mode: "MANUAL" });
   });
 
   document.querySelectorAll(".act-toggle").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!state.connected || btn.disabled) return;
       const key = btn.dataset.actuator;
       if (!key) return;
       const nextVal = !state.actuators[key];
-
-      if (state.source === "SIM") {
-        state.mode = "MANUAL";
-        state.actuators[key] = nextVal;
-        evaluateSimulationLogic();
-        render();
-      } else {
-        sendEspControl({ mode: "MANUAL", [key]: String(nextVal) });
-      }
+      sendEspControl({ mode: "MANUAL", [key]: String(nextVal) });
     });
   });
 
-  [el.inpMaxTemp, el.inpMinSoil, el.inpMinLight].forEach((input) => {
+  [el.inpMinSoil, el.inpMaxTemp, el.inpMinLight].forEach((input) => {
     input.addEventListener("focus", () => {
       isEditingThreshold = true;
     });
@@ -603,54 +893,51 @@
 
   el.thresholdForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const maxTemp = parseFloat(el.inpMaxTemp.value);
+    if (!state.connected) return;
     const minSoil = parseInt(el.inpMinSoil.value, 10);
+    const maxTemp = parseFloat(el.inpMaxTemp.value);
     const minLight = parseInt(el.inpMinLight.value, 10);
+    if (Number.isNaN(minSoil) || Number.isNaN(maxTemp) || Number.isNaN(minLight)) return;
 
-    if (Number.isNaN(maxTemp) || Number.isNaN(minSoil) || Number.isNaN(minLight)) return;
-
-    state.thresholds = { maxTemp, minSoil, minLight };
     isEditingThreshold = false;
-
-    if (state.source === "SIM") {
-      evaluateSimulationLogic();
-      render();
-    } else {
-      sendEspThresholds({ maxTemp, minSoil, minLight });
-    }
+    sendEspThresholds({ minSoil, maxTemp, minLight });
   });
 
-  // Preset & Slider Simulator
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (state.source !== "SIM" || state.demoConnEsp) switchSource("SIM");
-      const preset = PRESETS[btn.dataset.preset];
-      if (!preset) return;
-      state.sensors = { ...preset };
-      state.mode = "AUTO";
-      evaluateSimulationLogic();
-      seedHistoryPoints();
-      render();
+  if (el.btnThemeToggle) {
+    el.btnThemeToggle.addEventListener("click", () => {
+      const current = document.documentElement.getAttribute("data-theme") || "light";
+      applyTheme(current === "dark" ? "light" : "dark");
     });
-  });
-
-  function handleSliderInput() {
-    if (state.source !== "SIM" || state.demoConnEsp) switchSource("SIM");
-    state.sensors.temperature = parseFloat(el.simTemp.value);
-    state.sensors.humidity = parseFloat(el.simHum.value);
-    state.sensors.light = parseInt(el.simLight.value, 10);
-    state.sensors.soil = parseInt(el.simSoil.value, 10);
-    evaluateSimulationLogic();
-    render();
   }
 
-  [el.simTemp, el.simHum, el.simLight, el.simSoil].forEach((slider) => {
-    slider.addEventListener("input", handleSliderInput);
-  });
+  if (el.sensorChart) {
+    el.sensorChart.addEventListener("mousemove", (e) => {
+      const pts = state.history;
+      if (!pts.length) return;
+      const rect = el.sensorChart.getBoundingClientRect();
+      const padLeft = 36;
+      const padRight = 34;
+      const plotW = rect.width - padLeft - padRight;
+      const relX = e.clientX - rect.left - padLeft;
+      if (relX < -8 || relX > plotW + 8) {
+        hoveredChartIndex = -1;
+      } else {
+        const ratio = Math.max(0, Math.min(1, relX / Math.max(1, plotW)));
+        hoveredChartIndex = Math.round(ratio * (pts.length - 1));
+      }
+      drawChart();
+    });
+
+    el.sensorChart.addEventListener("mouseleave", () => {
+      hoveredChartIndex = -1;
+      drawChart();
+    });
+  }
 
   window.addEventListener("resize", drawChart);
 
-  // Inisialisasi awal
+  // Inisialisasi awal: langsung mencoba baca live ESP32 tanpa data simulasi
+  initTheme();
   el.espIpInput.value = state.espIp;
-  startLoop();
+  startPolling();
 })();

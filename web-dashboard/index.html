@@ -1,302 +1,344 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Smart Mini Greenhouse Monitoring & Control System</title>
+  <title>Penyiraman Otomatis &amp; Mini Greenhouse - ESP32 Console</title>
+  <script>
+    (function () {
+      try {
+        var qs = new URLSearchParams(window.location.search).get("theme");
+        var saved = localStorage.getItem("gh_theme");
+        var theme = (qs === "dark" || qs === "light") ? qs : (saved || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+        document.documentElement.setAttribute("data-theme", theme);
+      } catch (_e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- HEADER: Judul Project, Indikator Koneksi & Pembaruan Terakhir (Syarat Poin B.5) -->
-    <header class="topbar card">
+    <!-- TOP INSTRUMENT BAR -->
+    <header class="topbar">
       <div class="brand">
-        <div class="brand-icon" aria-hidden="true">🌿</div>
-        <div>
-          <h1>Smart Mini Greenhouse Monitoring &amp; Control System</h1>
-          <p class="subtitle">Sistem IoT Berbasis All-in-One Trainer Kit ESP32 DevKitC V4 (38-Pin) &bull; Monitoring Lingkungan &amp; Kontrol Aktuator</p>
+        <div class="brand-mark" aria-hidden="true">GH</div>
+        <div class="brand-copy">
+          <h1>Sistem Penyiraman Otomatis &amp; Mini Greenhouse</h1>
+          <p class="subtitle">Monitoring 5 Parameter Inti &amp; Kendali Aktuator ESP32 DevKitC V4 (Wi-Fi Lokal)</p>
         </div>
       </div>
 
-      <div class="meta-badges">
-        <div id="connectionBadge" class="conn-badge sim">
-          <span class="dot"></span>
-          <span id="connectionText">MODE SIMULASI</span>
+      <div class="topbar-right">
+        <div class="meta-readouts">
+          <div id="connectionBadge" class="conn-badge offline" role="status">
+            <span class="dot" aria-hidden="true"></span>
+            <span id="connectionText">TERPUTUS</span>
+          </div>
+          <div class="meta-cell">
+            <span class="meta-k">SYNC</span>
+            <strong id="lastUpdateText" class="mono">--:--:--</strong>
+          </div>
+          <div class="meta-cell meta-device">
+            <span class="meta-k">LINK</span>
+            <span id="deviceInfoText" class="mono">Menunggu ESP32...</span>
+          </div>
         </div>
-        <div class="meta-info">
-          <span>Pembaruan Terakhir: <strong id="lastUpdateText">--:--:--</strong></span>
-          <span class="sep">&bull;</span>
-          <span id="deviceInfoText">Virtual ESP32 (Demo)</span>
-        </div>
+        <button id="btnThemeToggle" class="btn-theme" type="button" aria-label="Ganti tema terang atau gelap">
+          <span id="themeToggleLabel">Dark</span>
+        </button>
       </div>
     </header>
 
-    <!-- CONNECTION BAR: Pilih Live ESP32 vs Mode Simulasi -->
-    <section class="conn-bar card">
-      <div class="conn-mode-switch">
-        <button id="btnSourceSim" class="pill-btn active" type="button">Mode Simulasi (Tanpa Alat)</button>
-        <button id="btnSourceEsp" class="pill-btn" type="button">Live ESP32 (Wi-Fi Lokal)</button>
+    <!-- CONNECTION BAR (LIVE ESP32 ONLY - NO SIMULATION) -->
+    <section class="conn-bar" aria-label="Koneksi ESP32 Wi-Fi Lokal">
+      <div class="conn-meta-left">
+        <span class="conn-channel-label mono">LIVE ESP32 HTTP API</span>
+        <span id="connHelperText" class="conn-helper">Masukkan IP ESP32 di jaringan lokal atau hubungkan ke Wi-Fi SmartGreenhouse-ESP32.</span>
       </div>
 
       <form id="espConnectForm" class="esp-form">
-        <label for="espIpInput">IP Address ESP32:</label>
-        <input
-          id="espIpInput"
-          type="text"
-          placeholder="Contoh: 192.168.43.100"
-          value="192.168.43.100"
-          autocomplete="off"
-        />
+        <div class="inline-field">
+          <label for="espIpInput">IP ESP32</label>
+          <input
+            id="espIpInput"
+            type="text"
+            placeholder="192.168.4.1"
+            value="192.168.4.1"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
         <button id="btnConnectEsp" class="btn primary" type="submit">Hubungkan</button>
+        <button id="btnUseApIp" class="btn ghost" type="button" title="Gunakan IP Access Point Fallback ESP32 (SSID: SmartGreenhouse-ESP32)">AP 192.168.4.1</button>
       </form>
     </section>
 
-    <!-- BANNER STATUS KONDISI SISTEM (Syarat Poin B.5) -->
-    <section id="statusBanner" class="status-banner NORMAL" role="status" aria-live="polite">
+    <!-- SYSTEM STATUS ANNUNCIATOR -->
+    <section id="statusBanner" class="status-banner OFFLINE" role="status" aria-live="polite">
       <div class="status-left">
-        <span id="statusIcon" class="status-icon">✅</span>
-        <div>
-          <div class="status-kicker">STATUS KONDISI SISTEM</div>
-          <div id="systemStatusText" class="status-main">NORMAL - Kondisi Greenhouse Ideal</div>
+        <span id="statusIcon" class="status-code">OFFLINE</span>
+        <div class="status-copy">
+          <div class="status-label">Status Kondisi Sistem</div>
+          <div id="systemStatusText" class="status-main">TIDAK ADA DATA - Menunggu data masuk dari ESP32</div>
         </div>
       </div>
       <div class="status-right">
-        <span class="mode-pill">Mode Kontrol: <strong id="currentModeBadge">AUTO</strong></span>
+        <span class="mode-readout">Mode Kontrol: <strong id="currentModeBadge" class="mono">--</strong></span>
       </div>
     </section>
 
-    <!-- KARTU SENSOR REAL-TIME + SATUAN (Syarat Poin B.5) -->
-    <section class="sensor-grid" aria-label="Pembacaan Sensor">
-      <article class="sensor-card card">
-        <div class="sensor-head">
-          <span class="sensor-title">Suhu Udara (DHT11 &bull; GPIO 32)</span>
-          <span class="sensor-tag temp">°C</span>
-        </div>
-        <div class="sensor-value-row">
-          <span id="valTemp" class="sensor-value">28.0</span>
-          <span class="sensor-unit">&deg;C</span>
-        </div>
-        <div class="progress-track">
-          <div id="barTemp" class="progress-fill temp" style="width: 56%"></div>
-        </div>
-        <div id="noteTemp" class="sensor-note">Batas Panas: &gt; 31.0 &deg;C</div>
-      </article>
+    <!-- 5 CORE SENSORS MATRIX (PRD v2.0: SOIL & WATER HIGHLIGHTED) -->
+    <section id="telemetryFrame" class="telemetry-frame is-offline" aria-label="Pembacaan 5 Sensor Inti">
+      <!-- BARIS UTAMA: KELEMBAPAN TANAH & LEVEL AIR WADAH -->
+      <div class="sensor-grid-primary">
+        <article class="sensor-cell featured">
+          <div class="sensor-head">
+            <span class="sensor-title">Kelembapan Tanah</span>
+            <span class="pin-code" id="soilSourceTag">GPIO 34 / 35</span>
+          </div>
+          <div class="sensor-value-row">
+            <span id="valSoil" class="sensor-value featured-val mono">--</span>
+            <span class="sensor-unit mono">%</span>
+          </div>
+          <div class="meter-track" aria-hidden="true">
+            <div id="barSoil" class="meter-fill soil" style="width: 0%"></div>
+            <div id="markSoil" class="meter-threshold" style="left: 40%"></div>
+          </div>
+          <div id="noteSoil" class="sensor-note mono">Batas penyiraman: &lt; 40%</div>
+        </article>
 
-      <article class="sensor-card card">
-        <div class="sensor-head">
-          <span class="sensor-title">Kelembapan Udara (DHT11 &bull; GPIO 32)</span>
-          <span class="sensor-tag hum">% RH</span>
-        </div>
-        <div class="sensor-value-row">
-          <span id="valHum" class="sensor-value">65.0</span>
-          <span class="sensor-unit">% RH</span>
-        </div>
-        <div class="progress-track">
-          <div id="barHum" class="progress-fill hum" style="width: 65%"></div>
-        </div>
-        <div class="sensor-note">Rentang Ideal: 50% &ndash; 80% RH</div>
-      </article>
+        <article class="sensor-cell featured">
+          <div class="sensor-head">
+            <span class="sensor-title">Level Air Wadah</span>
+            <span class="pin-code">HC-SR04 / GPIO 5, 18</span>
+          </div>
+          <div class="sensor-value-row">
+            <span id="valTank" class="sensor-value featured-val mono">--</span>
+            <span class="sensor-unit mono">%</span>
+            <span id="tankStateBadge" class="inline-state mono">TIDAK ADA DATA</span>
+          </div>
+          <div class="meter-track" aria-hidden="true">
+            <div id="barTank" class="meter-fill tank" style="width: 0%"></div>
+            <div id="markTank" class="meter-threshold" style="left: 15%"></div>
+          </div>
+          <div id="noteTank" class="sensor-note mono">Proteksi pompa kering: &lt; 15% (pompa dipaksa OFF)</div>
+        </article>
+      </div>
 
-      <article class="sensor-card card">
-        <div class="sensor-head">
-          <span class="sensor-title">Intensitas Cahaya (LDR &bull; GPIO 39)</span>
-          <span class="sensor-tag light">ADC1</span>
-        </div>
-        <div class="sensor-value-row">
-          <span id="valLight" class="sensor-value">75</span>
-          <span class="sensor-unit">%</span>
-        </div>
-        <div class="progress-track">
-          <div id="barLight" class="progress-fill light" style="width: 75%"></div>
-        </div>
-        <div id="noteLight" class="sensor-note">Batas Gelap: &lt; 35%</div>
-      </article>
+      <!-- BARIS KEDUA: SUHU UDARA, KELEMBAPAN UDARA, INTENSITAS CAHAYA -->
+      <div class="sensor-grid-secondary">
+        <article class="sensor-cell">
+          <div class="sensor-head">
+            <span class="sensor-title">Suhu Udara</span>
+            <span class="pin-code">DHT11 / GPIO 32</span>
+          </div>
+          <div class="sensor-value-row">
+            <span id="valTemp" class="sensor-value mono">--</span>
+            <span class="sensor-unit mono">&deg;C</span>
+          </div>
+          <div class="meter-track" aria-hidden="true">
+            <div id="barTemp" class="meter-fill temp" style="width: 0%"></div>
+            <div id="markTemp" class="meter-threshold" style="left: 62%"></div>
+          </div>
+          <div id="noteTemp" class="sensor-note mono">Batas suhu tinggi: &gt; 31.0 &deg;C</div>
+        </article>
 
-      <article class="sensor-card card">
-        <div class="sensor-head">
-          <span class="sensor-title">Kelembapan Media Tanam (GPIO 35/34)</span>
-          <span class="sensor-tag soil" id="soilSourceTag">POT / ADC1</span>
-        </div>
-        <div class="sensor-value-row">
-          <span id="valSoil" class="sensor-value">60</span>
-          <span class="sensor-unit">%</span>
-        </div>
-        <div class="progress-track">
-          <div id="barSoil" class="progress-fill soil" style="width: 60%"></div>
-        </div>
-        <div id="noteSoil" class="sensor-note">Batas Kering: &lt; 40%</div>
-      </article>
+        <article class="sensor-cell">
+          <div class="sensor-head">
+            <span class="sensor-title">Kelembapan Udara</span>
+            <span class="pin-code">DHT11 / GPIO 32</span>
+          </div>
+          <div class="sensor-value-row">
+            <span id="valHum" class="sensor-value mono">--</span>
+            <span class="sensor-unit mono">% RH</span>
+          </div>
+          <div class="meter-track" aria-hidden="true">
+            <div id="barHum" class="meter-fill hum" style="width: 0%"></div>
+          </div>
+          <div class="sensor-note mono">Rentang ideal: 50% - 80% RH</div>
+        </article>
+
+        <article class="sensor-cell">
+          <div class="sensor-head">
+            <span class="sensor-title">Intensitas Cahaya</span>
+            <span class="pin-code">LDR / GPIO 39</span>
+          </div>
+          <div class="sensor-value-row">
+            <span id="valLight" class="sensor-value mono">--</span>
+            <span class="sensor-unit mono">%</span>
+          </div>
+          <div class="meter-track" aria-hidden="true">
+            <div id="barLight" class="meter-fill light" style="width: 0%"></div>
+            <div id="markLight" class="meter-threshold" style="left: 35%"></div>
+          </div>
+          <div id="noteLight" class="sensor-note mono">Batas grow light: &lt; 35%</div>
+        </article>
+      </div>
     </section>
 
-    <!-- KONTEN UTAMA: GRAFIK REAL-TIME & PANEL AKTUATOR -->
+    <!-- MAIN OPERATIONAL WORKSPACE -->
     <main class="main-grid">
-      <!-- PANEL GRAFIK REAL-TIME -->
-      <section class="card chart-panel">
+      <!-- LEFT: REAL-TIME TELEMETRY CHART + OLED MIRROR + EVENT LOG -->
+      <section class="panel chart-panel">
         <div class="panel-header">
           <div>
             <h2>Grafik Pemantauan Real-Time</h2>
-            <p class="panel-sub">Riwayat perubahan suhu, kelembapan udara, cahaya LDR, &amp; kelembapan tanah (pembaruan tiap 2 detik)</p>
+            <p class="panel-sub">Riwayat 25 sampel terakhir dari ESP32 (interval pembaruan 2 detik)</p>
           </div>
-          <div class="chart-legend">
-            <span class="leg-item"><i class="swatch temp"></i>Suhu (&deg;C)</span>
-            <span class="leg-item"><i class="swatch hum"></i>Udara (%RH)</span>
-            <span class="leg-item"><i class="swatch light"></i>Cahaya (%)</span>
-            <span class="leg-item"><i class="swatch soil"></i>Tanah (%)</span>
-          </div>
+          <button id="btnExportCsv" class="btn ghost btn-sm" type="button" disabled>Unduh CSV</button>
         </div>
-        <div class="canvas-wrap">
-          <canvas id="sensorChart" aria-label="Grafik riwayat data sensor greenhouse"></canvas>
+
+        <div class="chart-legend" aria-label="Legenda grafik">
+          <span class="leg-item"><i class="swatch soil"></i>Tanah (%)</span>
+          <span class="leg-item"><i class="swatch tank"></i>Air (%)</span>
+          <span class="leg-item"><i class="swatch temp"></i>Suhu (&deg;C)</span>
+          <span class="leg-item"><i class="swatch hum"></i>Udara (%RH)</span>
+          <span class="leg-item"><i class="swatch light"></i>Cahaya (%)</span>
+        </div>
+
+        <div class="canvas-wrap" id="chartWrap">
+          <canvas id="sensorChart" aria-label="Grafik riwayat 5 sensor inti dari ESP32"></canvas>
+          <div id="chartEmptyState" class="chart-empty">
+            <div class="chart-empty-title">Belum ada data sensor masuk</div>
+            <div class="chart-empty-sub">Grafik dan seluruh kontrol akan aktif otomatis setelah ESP32 merespons endpoint <span class="mono">/api/status</span>.</div>
+          </div>
+          <div id="chartTooltip" class="chart-tooltip" hidden></div>
+        </div>
+
+        <div class="diagnostic-grid">
+          <div class="oled-preview-box">
+            <div class="diag-head">
+              <span class="diag-title">OLED 0.96&quot; Mirror</span>
+              <span id="oledStatusTag" class="pin-code">OFFLINE</span>
+            </div>
+            <pre id="oledScreenPreview" class="oled-screen">ESP32 TIDAK TERHUBUNG
+Menunggu respons
+GET /api/status ...</pre>
+          </div>
+          <div class="event-log-box">
+            <div class="diag-head">
+              <span class="diag-title">Log Aktivitas &amp; Transisi</span>
+              <span class="pin-code">LIVE</span>
+            </div>
+            <ul id="eventLogList" class="event-log-list">
+              <li class="log-empty">Belum ada aktivitas. Menunggu koneksi ESP32.</li>
+            </ul>
+          </div>
         </div>
       </section>
 
-      <!-- PANEL VISUALISASI & KONTROL AKTUATOR BOARD ESP32 -->
-      <section class="card actuator-panel">
+      <!-- RIGHT: HARDWARE ACTUATOR RACK & THRESHOLD CALIBRATION (PRD v2.0) -->
+      <section id="actuatorPanel" class="panel actuator-panel is-locked">
         <div class="panel-header">
           <div>
-            <h2>Visualisasi &amp; Kontrol Aktuator Board ESP32</h2>
-            <p class="panel-sub">Relay, Servo SG90, LED1&ndash;LED4, Buzzer &amp; Button1&ndash;4 pada PCB Trainer Kit ESP32 V4</p>
+            <h2>Kendali Aktuator Board</h2>
+            <p class="panel-sub">Relay Pompa, LED2 Grow Light, LED4 Suhu Tinggi, Buzzer, &amp; Button1-4</p>
           </div>
           <div class="mode-toggle-group" role="group" aria-label="Pilih Mode Operasi">
-            <button id="btnModeAuto" class="mode-btn active" type="button">AUTO</button>
-            <button id="btnModeManual" class="mode-btn" type="button">MANUAL</button>
+            <button id="btnModeAuto" class="mode-btn" type="button" disabled>AUTO</button>
+            <button id="btnModeManual" class="mode-btn" type="button" disabled>MANUAL</button>
           </div>
         </div>
 
         <p id="modeHint" class="mode-hint">
-          Mode <strong>AUTO</strong> aktif: aktuator bekerja otomatis berdasarkan sensor. Klik tombol aktuator mana saja atau pilih <strong>MANUAL</strong> untuk kendali langsung.
+          Kontrol dinonaktifkan karena tidak ada data yang masuk dari ESP32. Hubungkan perangkat terlebih dahulu.
         </p>
 
         <div class="actuator-list">
-          <div class="actuator-item">
+          <div class="actuator-row">
             <div class="act-info">
-              <div class="act-name">Relay (GPIO 19) &amp; LED3 Hijau (GPIO 26) &mdash; Pompa Air Irigasi</div>
-              <div class="act-desc">Menyala otomatis saat kelembapan tanah &lt; batas minimum (Tombol fisik: Button3 Hijau / GPIO 14)</div>
+              <div class="act-top">
+                <span class="act-name">Pompa Air Irigasi</span>
+                <span class="pin-code">Relay 19 / LED3 / Btn3</span>
+              </div>
+              <div id="pumpDescText" class="act-desc">Aktif otomatis saat tanah kering dan air wadah &gt;= 15%.</div>
             </div>
-            <button id="btnActPump" class="act-toggle" type="button" data-actuator="pump">
-              <span class="act-led"></span>
-              <span class="act-state">OFF</span>
+            <button id="btnActPump" class="act-toggle" type="button" data-actuator="pump" aria-pressed="false" disabled>
+              <span class="act-led" aria-hidden="true"></span>
+              <span class="act-state mono">--</span>
             </button>
           </div>
 
-          <div class="actuator-item">
+          <div class="actuator-row">
             <div class="act-info">
-              <div class="act-name">Servo SG90 (GPIO 23) &amp; LED4 Biru (GPIO 27) &mdash; Ventilasi Atap</div>
-              <div class="act-desc">Membuka ventilasi 90&deg; saat suhu &gt; batas maksimum, menutup 0&deg; saat normal (Button4 Biru / GPIO 12) &bull; Posisi: <strong id="servoAngleText">0&deg; (Tertutup)</strong></div>
+              <div class="act-top">
+                <span class="act-name">Lampu Grow Light</span>
+                <span class="pin-code">LED2 / GPIO 2 / Btn2</span>
+              </div>
+              <div class="act-desc">Aktif otomatis saat intensitas cahaya LDR di bawah batas minimum.</div>
             </div>
-            <button id="btnActFan" class="act-toggle" type="button" data-actuator="fan">
-              <span class="act-led"></span>
-              <span class="act-state">OFF</span>
+            <button id="btnActGrow" class="act-toggle" type="button" data-actuator="growLight" aria-pressed="false" disabled>
+              <span class="act-led" aria-hidden="true"></span>
+              <span class="act-state mono">--</span>
             </button>
           </div>
 
-          <div class="actuator-item">
+          <div class="actuator-row">
             <div class="act-info">
-              <div class="act-name">LED2 Kuning (GPIO 2) &mdash; Lampu Grow Light</div>
-              <div class="act-desc">Menyala otomatis saat cahaya LDR &lt; batas minimum (Tombol fisik: Button2 Kuning / GPIO 25)</div>
+              <div class="act-top">
+                <span class="act-name">Indikator Suhu Tinggi</span>
+                <span class="pin-code">LED4 Biru 27 / Btn4</span>
+              </div>
+              <div class="act-desc">Menyala otomatis saat suhu DHT11 melebihi ambang maksimum (pengganti servo).</div>
             </div>
-            <button id="btnActGrow" class="act-toggle" type="button" data-actuator="growLight">
-              <span class="act-led"></span>
-              <span class="act-state">OFF</span>
+            <button id="btnActFan" class="act-toggle" type="button" data-actuator="fan" aria-pressed="false" disabled>
+              <span class="act-led" aria-hidden="true"></span>
+              <span class="act-state mono">--</span>
             </button>
           </div>
 
-          <div class="actuator-item">
+          <div class="actuator-row">
             <div class="act-info">
-              <div class="act-name">Buzzer (GPIO 13) &amp; LED1 Merah (GPIO 4) &mdash; Alarm Kondisi Kritis</div>
-              <div class="act-desc">Aktif putus-putus (beep) saat suhu ekstrem atau suhu panas + tanah kering bersamaan</div>
+              <div class="act-top">
+                <span class="act-name">Alarm Kondisi Kritis</span>
+                <span class="pin-code">Buzzer 13 / LED1 4</span>
+              </div>
+              <div class="act-desc">Bunyi putus-putus saat tanah kering &amp; air habis, atau suhu ekstrem.</div>
             </div>
-            <button id="btnActBuzzer" class="act-toggle" type="button" data-actuator="buzzer">
-              <span class="act-led"></span>
-              <span class="act-state">OFF</span>
+            <button id="btnActBuzzer" class="act-toggle" type="button" data-actuator="buzzer" aria-pressed="false" disabled>
+              <span class="act-led" aria-hidden="true"></span>
+              <span class="act-state mono">--</span>
             </button>
           </div>
 
-          <div class="actuator-item readonly">
+          <div class="actuator-row readonly">
             <div class="act-info">
-              <div class="act-name">Button1 Merah (GPIO 33) &amp; Status Komunikasi Jaringan</div>
-              <div class="act-desc">Tekan Button1 pada board untuk ganti mode AUTO/MANUAL &bull; Status koneksi HTTP REST API:</div>
+              <div class="act-top">
+                <span class="act-name">OLED &amp; Tombol Mode Fisik</span>
+                <span class="pin-code">I2C 21/22 / Btn1 33</span>
+              </div>
+              <div class="act-desc">Status koneksi API ESP32 dan penyimpanan threshold NVS.</div>
             </div>
-            <div id="led4Indicator" class="act-badge on">ONLINE</div>
+            <div id="led4Indicator" class="act-badge mono off">OFFLINE</div>
           </div>
         </div>
 
-        <!-- PENGATURAN THRESHOLD -->
+        <!-- THRESHOLD CALIBRATION (NVS FLASH ESP32) -->
         <div class="threshold-box">
-          <h3>Ambang Batas Otomatis (Threshold)</h3>
+          <h3>Ambang Batas Otomatis (Tersimpan di NVS ESP32)</h3>
           <form id="thresholdForm" class="threshold-grid">
-            <label>
-              <span>Suhu Maks (&deg;C)</span>
-              <input id="inpMaxTemp" type="number" step="0.5" min="15" max="50" value="31.0" />
-            </label>
-            <label>
-              <span>Tanah Min (%)</span>
-              <input id="inpMinSoil" type="number" step="1" min="5" max="95" value="40" />
-            </label>
-            <label>
-              <span>Cahaya Min (%)</span>
-              <input id="inpMinLight" type="number" step="1" min="5" max="95" value="35" />
-            </label>
-            <button class="btn secondary" type="submit">Simpan Batas</button>
+            <div class="field-block">
+              <label for="inpMinSoil">Tanah Min (%)</label>
+              <input id="inpMinSoil" type="number" step="1" min="5" max="95" value="" placeholder="--" disabled />
+            </div>
+            <div class="field-block">
+              <label for="inpMaxTemp">Suhu Maks (&deg;C)</label>
+              <input id="inpMaxTemp" type="number" step="0.5" min="15" max="50" value="" placeholder="--" disabled />
+            </div>
+            <div class="field-block">
+              <label for="inpMinLight">Cahaya Min (%)</label>
+              <input id="inpMinLight" type="number" step="1" min="5" max="95" value="" placeholder="--" disabled />
+            </div>
+            <button id="btnSaveThreshold" class="btn primary" type="submit" disabled>Simpan</button>
           </form>
         </div>
       </section>
     </main>
 
-    <!-- PANEL SIMULATOR DEMO (Aktif di Mode Simulasi) -->
-    <section id="simulatorPanel" class="card simulator-panel">
-      <div class="panel-header">
-        <div>
-          <h2>Panel Simulator Demo (Pengujian &amp; Presentasi Tanpa Alat)</h2>
-          <p class="panel-sub">Gunakan preset skenario atau geser slider sensor untuk menguji respons status sistem dan aktuator secara langsung</p>
-        </div>
-        <span id="simBadgeState" class="sim-chip">Aktif di Mode Simulasi</span>
-      </div>
-
-      <div class="preset-row">
-        <button class="preset-btn" type="button" data-preset="ideal">🌤️ Kondisi Ideal</button>
-        <button class="preset-btn" type="button" data-preset="hot">☀️ Siang Terik (Panas)</button>
-        <button class="preset-btn" type="button" data-preset="dark">🌙 Malam Hari (Gelap)</button>
-        <button class="preset-btn" type="button" data-preset="dry">🏜️ Tanah Kering</button>
-        <button class="preset-btn danger" type="button" data-preset="critical">🚨 Kondisi Kritis</button>
-      </div>
-
-      <div class="slider-grid">
-        <div class="slider-control">
-          <div class="slider-label">
-            <span>Simulasi Suhu Udara</span>
-            <strong id="simTempLabel">28.0 &deg;C</strong>
-          </div>
-          <input id="simTemp" type="range" min="18" max="42" step="0.5" value="28.0" />
-        </div>
-
-        <div class="slider-control">
-          <div class="slider-label">
-            <span>Simulasi Kelembapan Udara</span>
-            <strong id="simHumLabel">65 % RH</strong>
-          </div>
-          <input id="simHum" type="range" min="25" max="95" step="1" value="65" />
-        </div>
-
-        <div class="slider-control">
-          <div class="slider-label">
-            <span>Simulasi Cahaya LDR</span>
-            <strong id="simLightLabel">75 %</strong>
-          </div>
-          <input id="simLight" type="range" min="0" max="100" step="1" value="75" />
-        </div>
-
-        <div class="slider-control">
-          <div class="slider-label">
-            <span>Simulasi Kelembapan Tanah</span>
-            <strong id="simSoilLabel">60 %</strong>
-          </div>
-          <input id="simSoil" type="range" min="10" max="95" step="1" value="60" />
-        </div>
-      </div>
-    </section>
-
     <footer class="footer-note">
-      <span>Smart Mini Greenhouse &bull; Project Akhir UAS Internet of Things (IoT) &bull; Berjalan 100% di Jaringan Lokal</span>
+      <span>Sistem Penyiraman Tanaman Otomatis &amp; Mini Greenhouse</span>
+      <span class="footer-sep" aria-hidden="true">/</span>
+      <span>Project Akhir UAS Internet of Things (ESP32 Wi-Fi Lokal)</span>
     </footer>
   </div>
 
