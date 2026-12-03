@@ -62,7 +62,7 @@ const char* AP_PASSWORD   = "12345678"; // Minimal 8 karakter
 // Isi CLOUD_BASE_URL dengan alamat Vercel Anda setelah deploy, contoh:
 //   "https://iot-smart-mini-greenhouse-esp32.vercel.app"
 // Biarkan kosong "" jika hanya ingin memakai mode lokal (192.168.4.1).
-const char* CLOUD_BASE_URL = "";
+const char* CLOUD_BASE_URL = "https://iot-smart-mini-greenhouse-esp32.vercel.app";
 const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY di Vercel
 #define CLOUD_SYNC_INTERVAL_MS 2000UL
 
