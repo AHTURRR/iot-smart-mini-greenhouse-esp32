@@ -2,17 +2,22 @@
   "use strict";
 
   const POLL_INTERVAL_MS = 1000;
-  const FETCH_TIMEOUT_MS = 1500;
+  const FETCH_TIMEOUT_MS = 3000;
+  const MAX_FAIL_BEFORE_OFFLINE = 2;
   const MAX_HISTORY = 25;
 
-  // Deteksi otomatis saat dashboard dibuka langsung dari link IP ESP32 (http://<IP_ESP32>/)
+  // Deteksi otomatis mode: Cloud Deploy (HTTPS / Vercel) vs Lokal ESP32 (HTTP / file://)
   const urlIpParam = new URLSearchParams(window.location.search).get("ip");
+  const isCloudHosted = window.location.protocol === "https:";
   const isServedByEsp =
+    !isCloudHosted &&
     window.location.protocol === "http:" &&
     Boolean(window.location.host) &&
-    window.location.hostname !== "localhost";
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1";
 
   function resolveInitialIp() {
+    if (isCloudHosted) return window.location.host;
     if (urlIpParam && urlIpParam.trim()) return urlIpParam.trim();
     if (isServedByEsp) return window.location.host;
     try {
@@ -22,8 +27,9 @@
     }
   }
 
-  // State murni Live ESP32 (TIDAK ADA mode simulasi / data palsu)
+  // State murni Live (Cloud Vercel atau Lokal ESP32, tanpa data palsu)
   const state = {
+    isCloud: isCloudHosted,
     espIp: resolveInitialIp(),
     apIp: "192.168.4.1",
     rssi: null,
@@ -66,6 +72,8 @@
   let pollTimer = null;
   let isEditingThreshold = false;
   let hoveredChartIndex = -1;
+  let isFetching = false;
+  let consecutiveFailures = 0;
 
   // Referensi DOM
   const el = {
@@ -80,6 +88,7 @@
     espIpInput: document.getElementById("espIpInput"),
     btnUseApIp: document.getElementById("btnUseApIp"),
     btnExportCsv: document.getElementById("btnExportCsv"),
+    connChannelLabel: document.getElementById("connChannelLabel"),
     connHelperText: document.getElementById("connHelperText"),
 
     statusBanner: document.getElementById("statusBanner"),
@@ -169,6 +178,9 @@
   // KOMUNIKASI LIVE HTTP REST API ESP32
   // =========================================================================
   function getEspBaseUrl() {
+    if (state.isCloud) {
+      return ""; // Relative path ke Vercel Serverless API (/api/status, /api/control, /api/threshold)
+    }
     const cleanIp = state.espIp.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
     if (isServedByEsp && cleanIp === window.location.host) {
       return ""; // Relative path langsung ke ESP32 (/api/status) tanpa CORS overhead
@@ -263,6 +275,8 @@
   }
 
   async function fetchEspStatus() {
+    if (isFetching) return;
+    isFetching = true;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
@@ -278,14 +292,20 @@
       }
 
       const data = await response.json();
+      consecutiveFailures = 0;
       applyStatusPayload(data);
     } catch (_err) {
       clearTimeout(timeoutId);
-      setOfflineState(
-        state.hasData
-          ? `KONEKSI TERPUTUS - Tidak ada data baru dari ${state.espIp}`
-          : `TIDAK ADA DATA - Gagal menjangkau ESP32 di ${state.espIp}`
-      );
+      consecutiveFailures++;
+      if (!state.hasData || consecutiveFailures >= MAX_FAIL_BEFORE_OFFLINE) {
+        setOfflineState(
+          state.hasData
+            ? `KONEKSI TERPUTUS - Tidak ada data baru dari ${state.espIp}`
+            : `TIDAK ADA DATA - Gagal menjangkau ESP32 di ${state.espIp}`
+        );
+      }
+    } finally {
+      isFetching = false;
     }
   }
 
@@ -700,26 +720,40 @@
   function render() {
     const isLive = state.connected && state.hasData;
 
+    if (el.connChannelLabel) {
+      el.connChannelLabel.textContent = state.isCloud ? "CLOUD VERCEL API" : "LIVE ESP32 HTTP API";
+    }
+    if (el.espConnectForm) {
+      el.espConnectForm.hidden = state.isCloud;
+    }
+
     // 1) Topbar Connection Badge & Meta
     el.connectionBadge.className = "conn-badge";
     if (isLive) {
       el.connectionBadge.classList.add("online");
-      el.connectionText.textContent = "TERHUBUNG KE ESP32";
-      el.deviceInfoText.textContent =
-        state.rssi !== null && state.rssi !== 0
-          ? `${state.espIp} | ${state.rssi} dBm`
-          : `${state.espIp} (AP)`;
-      el.connHelperText.textContent = `Tersambung ke http://${state.espIp}/api/status (pembaruan otomatis tiap 1 detik).`;
+      el.connectionText.textContent = state.isCloud ? "TERHUBUNG (CLOUD)" : "TERHUBUNG KE ESP32";
+      el.deviceInfoText.textContent = state.isCloud
+        ? `Cloud: ${window.location.host}`
+        : state.rssi !== null && state.rssi !== 0
+        ? `${state.espIp} | ${state.rssi} dBm`
+        : `${state.espIp} (AP)`;
+      el.connHelperText.textContent = state.isCloud
+        ? `Pantauan jarak jauh aktif melalui ${window.location.origin}/api/status (pembaruan tiap 1 detik).`
+        : `Tersambung ke http://${state.espIp}/api/status (pembaruan otomatis tiap 1 detik).`;
     } else if (state.connecting) {
       el.connectionBadge.classList.add("connecting");
       el.connectionText.textContent = "MENGHUBUNGKAN";
-      el.deviceInfoText.textContent = `Memanggil ${state.espIp}...`;
-      el.connHelperText.textContent = `Mencoba membaca data dari http://${state.espIp}/api/status...`;
+      el.deviceInfoText.textContent = state.isCloud ? "Cloud Relay..." : `Memanggil ${state.espIp}...`;
+      el.connHelperText.textContent = state.isCloud
+        ? "Memeriksa data terbaru ESP32 dari Cloud..."
+        : `Mencoba membaca data dari http://${state.espIp}/api/status...`;
     } else {
       el.connectionBadge.classList.add("offline");
       el.connectionText.textContent = "TERPUTUS";
-      el.deviceInfoText.textContent = `Tidak terjangkau (${state.espIp})`;
-      el.connHelperText.textContent = `Pastikan laptop/HP terhubung ke Wi-Fi yang sama dengan ESP32 atau ke AP SmartGreenhouse-ESP32 (192.168.4.1).`;
+      el.deviceInfoText.textContent = state.isCloud ? "ESP32 Offline di Cloud" : `Tidak terjangkau (${state.espIp})`;
+      el.connHelperText.textContent = state.isCloud
+        ? "ESP32 belum mengirim data ke Cloud. Pastikan ESP32 terhubung ke Wi-Fi yang memiliki akses internet."
+        : "Pastikan laptop/HP terhubung ke Wi-Fi yang sama dengan ESP32 atau ke AP SmartGreenhouse-ESP32 (192.168.4.1).";
     }
     el.lastUpdateText.textContent = state.lastSyncTime;
 
