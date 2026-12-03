@@ -1,8 +1,8 @@
 (() => {
   "use strict";
 
-  const POLL_INTERVAL_MS = 2000;
-  const FETCH_TIMEOUT_MS = 1700;
+  const POLL_INTERVAL_MS = 1000;
+  const FETCH_TIMEOUT_MS = 1500;
   const MAX_HISTORY = 25;
 
   // Deteksi otomatis saat dashboard dibuka langsung dari link IP ESP32 (http://<IP_ESP32>/)
@@ -212,6 +212,56 @@
     render();
   }
 
+  function applyStatusPayload(data) {
+    if (!data || typeof data !== "object" || !data.sensors) {
+      throw new Error("Payload JSON tidak valid");
+    }
+
+    const wasDisconnected = !state.connected;
+    state.connected = true;
+    state.connecting = false;
+    state.hasData = true;
+    state.lastSyncTime = formatTimeNow();
+
+    state.mode = data.mode || "AUTO";
+    state.alertLevel = data.alertLevel || "NORMAL";
+    state.systemStatus = data.systemStatus || "NORMAL - Tanaman Terpantau Baik";
+    state.apIp = data.apIp || "192.168.4.1";
+    state.rssi = parseOptionalNumber(data.rssi);
+    state.oledActive = Boolean(data.oledActive);
+    state.dhtValid = data.dhtValid !== false && parseOptionalNumber(data.sensors.temperature) !== null;
+    state.tankValid = data.tankValid !== false && parseOptionalNumber(data.sensors.tankLevel) !== null;
+    state.soilPin = parseOptionalNumber(data.soilPin);
+
+    state.sensors.soil = parseOptionalNumber(data.sensors.soil);
+    state.sensors.tankLevel = parseOptionalNumber(data.sensors.tankLevel);
+    state.sensors.lowTankAlert = Boolean(data.sensors.lowTankAlert);
+    state.sensors.temperature = parseOptionalNumber(data.sensors.temperature);
+    state.sensors.humidity = parseOptionalNumber(data.sensors.humidity);
+    state.sensors.light = parseOptionalNumber(data.sensors.light);
+
+    if (data.actuators) {
+      state.actuators.pump = Boolean(data.actuators.pump);
+      state.actuators.growLight = Boolean(data.actuators.growLight);
+      state.actuators.fan = Boolean(data.actuators.fan);
+      state.actuators.buzzer = Boolean(data.actuators.buzzer);
+    }
+
+    if (data.thresholds && !isEditingThreshold) {
+      state.thresholds.maxTemp = parseOptionalNumber(data.thresholds.maxTemp) ?? 31.0;
+      state.thresholds.minSoil = parseOptionalNumber(data.thresholds.minSoil) ?? 40;
+      state.thresholds.minLight = parseOptionalNumber(data.thresholds.minLight) ?? 35;
+    }
+
+    if (wasDisconnected) {
+      pushEventLog(`Terhubung ke ESP32 (${data.ip || state.espIp}). Menerima data sensor.`, "NORMAL");
+    }
+
+    recordHistoryPoint(state.lastSyncTime);
+    trackStateTransitions();
+    render();
+  }
+
   async function fetchEspStatus() {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -228,53 +278,7 @@
       }
 
       const data = await response.json();
-      if (!data || typeof data !== "object" || !data.sensors) {
-        throw new Error("Payload JSON tidak valid");
-      }
-
-      const wasDisconnected = !state.connected;
-      state.connected = true;
-      state.connecting = false;
-      state.hasData = true;
-      state.lastSyncTime = formatTimeNow();
-
-      state.mode = data.mode || "AUTO";
-      state.alertLevel = data.alertLevel || "NORMAL";
-      state.systemStatus = data.systemStatus || "NORMAL - Tanaman Terpantau Baik";
-      state.apIp = data.apIp || "192.168.4.1";
-      state.rssi = parseOptionalNumber(data.rssi);
-      state.oledActive = Boolean(data.oledActive);
-      state.dhtValid = data.dhtValid !== false && parseOptionalNumber(data.sensors.temperature) !== null;
-      state.tankValid = data.tankValid !== false && parseOptionalNumber(data.sensors.tankLevel) !== null;
-      state.soilPin = parseOptionalNumber(data.soilPin);
-
-      state.sensors.soil = parseOptionalNumber(data.sensors.soil);
-      state.sensors.tankLevel = parseOptionalNumber(data.sensors.tankLevel);
-      state.sensors.lowTankAlert = Boolean(data.sensors.lowTankAlert);
-      state.sensors.temperature = parseOptionalNumber(data.sensors.temperature);
-      state.sensors.humidity = parseOptionalNumber(data.sensors.humidity);
-      state.sensors.light = parseOptionalNumber(data.sensors.light);
-
-      if (data.actuators) {
-        state.actuators.pump = Boolean(data.actuators.pump);
-        state.actuators.growLight = Boolean(data.actuators.growLight);
-        state.actuators.fan = Boolean(data.actuators.fan);
-        state.actuators.buzzer = Boolean(data.actuators.buzzer);
-      }
-
-      if (data.thresholds && !isEditingThreshold) {
-        state.thresholds.maxTemp = parseOptionalNumber(data.thresholds.maxTemp) ?? 31.0;
-        state.thresholds.minSoil = parseOptionalNumber(data.thresholds.minSoil) ?? 40;
-        state.thresholds.minLight = parseOptionalNumber(data.thresholds.minLight) ?? 35;
-      }
-
-      if (wasDisconnected) {
-        pushEventLog(`Terhubung ke ESP32 (${data.ip || state.espIp}). Menerima data sensor.`, "NORMAL");
-      }
-
-      recordHistoryPoint(state.lastSyncTime);
-      trackStateTransitions();
-      render();
+      applyStatusPayload(data);
     } catch (_err) {
       clearTimeout(timeoutId);
       setOfflineState(
@@ -291,9 +295,12 @@
     try {
       const response = await fetch(`${getEspBaseUrl()}/api/control?${query}`, {
         method: "POST",
+        cache: "no-store",
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      await fetchEspStatus();
+      // 1 round-trip langsung pakai JSON respons dari ESP32 (2x lebih cepat)
+      const data = await response.json();
+      applyStatusPayload(data);
     } catch (_err) {
       setOfflineState(`KONEKSI TERPUTUS - Perintah gagal dikirim ke ${state.espIp}`);
     }
@@ -305,13 +312,15 @@
     try {
       const response = await fetch(`${getEspBaseUrl()}/api/threshold?${query}`, {
         method: "POST",
+        cache: "no-store",
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       pushEventLog(
         `Threshold NVS diperbarui: Tanah < ${params.minSoil}%, Suhu > ${params.maxTemp} C, Cahaya < ${params.minLight}%`,
         "NORMAL"
       );
-      await fetchEspStatus();
+      const data = await response.json();
+      applyStatusPayload(data);
     } catch (_err) {
       setOfflineState(`KONEKSI TERPUTUS - Threshold gagal disimpan ke ${state.espIp}`);
     }
@@ -700,7 +709,7 @@
         state.rssi !== null && state.rssi !== 0
           ? `${state.espIp} | ${state.rssi} dBm`
           : `${state.espIp} (AP)`;
-      el.connHelperText.textContent = `Tersambung ke http://${state.espIp}/api/status (pembaruan otomatis tiap 2 detik).`;
+      el.connHelperText.textContent = `Tersambung ke http://${state.espIp}/api/status (pembaruan otomatis tiap 1 detik).`;
     } else if (state.connecting) {
       el.connectionBadge.classList.add("connecting");
       el.connectionText.textContent = "MENGHUBUNGKAN";

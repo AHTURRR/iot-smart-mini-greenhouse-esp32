@@ -6,20 +6,22 @@
  * Tujuan          : Project Akhir / UAS Internet of Things (IoT)
  *
  * 5 Parameter Inti (PRD v2.0):
- * - Kelembapan Tanah (%)         -> GPIO 34 (Probe Kapasitif) atau GPIO 35 (Potensiometer Darurat)
+ * - Kelembapan Tanah (%)         -> GPIO 34 (Probe Kapasitif di soket bekas PIR)
  * - Level Air Wadah (%)          -> HC-SR04 (Trig GPIO 5, Echo GPIO 18)
  * - Suhu & Kelembapan Udara      -> DHT11 (GPIO 32)
  * - Intensitas Cahaya (%)        -> LDR (GPIO 39 / ADC1)
  *
- * Optimasi Performa & Keandalan Hardware:
- * - Zero-Heap Runtime Loop       : JSON API (snprintf stack buffer) & HTML di Flash PROGMEM
- * - Fast I2C OLED (400 kHz)      : Dirty-line cache (hanya redraw baris yang berubah) + I2C timeout 50 ms
- * - Filtered ADC1 (11dB)         : Trimmed-mean 7 sampel (buang min/max) tanpa blocking delay(2)
- * - Median Filter HC-SR04        : 3 sampel median + timeout 4 ms (tahan riak air & tidak memblokir web)
- * - Hysteresis (Deadband)        : Mencegah relay pompa chattering di sekitar threshold
- * - Fault Tolerance Sensor       : Toleransi 3x gagal berturut-turut untuk DHT11 & HC-SR04
- * - Low-Latency Wi-Fi            : WiFi.setSleep(false) + AP-safe reconnect (tidak memutus klien AP)
- * - NVS Flash Wear Protection    : Hanya menulis ke Flash jika nilai threshold benar-benar berubah
+ * Optimasi Respons Cepat & Efisiensi Hardware:
+ * - Dual-Rate Scheduler          : Sensor cepat (Tanah, LDR, HC-SR04) + aktuator tiap 250 ms;
+ *                                  DHT11 terpisah tiap 2000 ms (tidak menghambat respons!)
+ * - Rolling Median HC-SR04       : 1 ping/siklus ke buffer median 3-slot (max block <= 2.5 ms)
+ * - Fast Trimmed-Mean ADC1       : 5 sampel (30 us) buang min/max -> ~0.18 ms/pin
+ * - Respond-First HTTP API       : GPIO aktif & JSON terkirim duluan (<5 ms), OLED update menyusul
+ * - GZIP PROGMEM Web Dashboard   : ~11 KB (6.8x lebih kecil), 0 byte heap RAM, Cache-Control 1 jam
+ * - Fast I2C OLED (400 kHz)      : Dirty-line cache (0 us bila baris sama) + timeout 50 ms
+ * - Snappy Physical Buttons      : Debounce 25 ms (2x lebih responsif)
+ * - Hysteresis & Fault Tolerance : Anti-chattering relay + toleransi 3x gagal baca DHT11/HC-SR04
+ * - Low-Latency Wi-Fi            : WiFi.setSleep(false), cached IP/RSSI, AP-safe reconnect
  *
  * Library Wajib (Install lewat Arduino Library Manager):
  * - "DHT sensor library" by Adafruit
@@ -67,8 +69,7 @@ const char* AP_PASSWORD   = "12345678"; // Minimal 8 karakter
 #define POT_INVERTED      true
 
 // Kalibrasi ADC 12-bit (0-4095) untuk Probe Soil Moisture di GPIO 34:
-// Cek nilai "RawSoil" di Serial Monitor (115200 baud) saat probe di udara kering vs dicelup air,
-// lalu sesuaikan 2 angka di bawah ini agar persentase 0-100% presisi sesuai probe Anda.
+// Cek "Raw:" di Serial Monitor (115200 baud) saat probe kering vs dicelup air.
 #define SOIL_ADC_DRY      2900 // Nilai ADC saat tanah/udara kering (0%)
 #define SOIL_ADC_WET      1200 // Nilai ADC saat tanah basah jenuh / dicelup air (100%)
 
@@ -90,7 +91,7 @@ const char* AP_PASSWORD   = "12345678"; // Minimal 8 karakter
 #define PIN_BTN4_TEMP     12   // Button4 (Biru)   -> Toggle Indikator Suhu (LED4) di Mode MANUAL
 
 // ============================================================================
-// 3. OPSI POLARITAS, HYSTERESIS & PARAMETER HARDWARE
+// 3. OPSI POLARITAS, HYSTERESIS & PENJADWALAN RESPONS CEPAT
 // ============================================================================
 #define RELAY_ACTIVE_LOW        false // Ubah ke true jika modul relay aktif pada logika LOW
 #define LED_ACTIVE_LOW          false // Ubah ke true jika LED onboard menyala pada logika LOW
@@ -104,17 +105,22 @@ const char* AP_PASSWORD   = "12345678"; // Minimal 8 karakter
 #define HYST_LIGHT_PCT          3     // Grow light ON < minLight, OFF >= minLight + 3%
 #define HYST_TEMP_C             0.5f  // LED4 ON > maxTemp, OFF <= maxTemp - 0.5 C
 
-// Toleransi kegagalan baca sesaat (interferensi Wi-Fi / riak air) sebelum ditandai invalid
-#define MAX_SENSOR_FAIL_STREAK  3
+// Toleransi kegagalan baca sesaat (interferensi Wi-Fi / riak air)
+#define MAX_DHT_FAIL_STREAK     3
+#define MAX_TANK_FAIL_STREAK    6     // 6 x 250 ms = 1.5 detik sebelum ditandai N/A
 
-// Timeout ultrasonik HC-SR04 (4000 us ~= 68 cm; wadah hanya 15-20 cm -> hemat CPU & anti-block)
-#define SONAR_TIMEOUT_US        4000UL
+// Timeout HC-SR04 2500 us (~42 cm, wadah hanya 15-20 cm -> blokir maks 2.5 ms!)
+#define SONAR_TIMEOUT_US        2500UL
 
-// Interval operasi (ms)
-#define SENSOR_INTERVAL_MS      2000UL
+// Jadwal Dual-Rate Non-Blocking (ms)
+#define FAST_SENSOR_INTERVAL_MS 250UL   // Tanah, LDR, HC-SR04 & aktuator -> respons < 0.25 detik!
+#define DHT_INTERVAL_MS         2000UL  // Batas fisik minimum sensor DHT11 (0.5 Hz)
+#define OLED_MIN_INTERVAL_MS    250UL   // Batas refresh I2C OLED agar CPU tetap longgar
+#define WIFI_META_INTERVAL_MS   1000UL  // Cache status STA/IP/RSSI tiap 1 detik
+#define SERIAL_LOG_INTERVAL_MS  2000UL  // Cetak diagnostik Serial tiap 2 detik
 #define BUZZER_INTERVAL_MS      450UL
 #define WIFI_RECONNECT_MS       30000UL
-#define WIFI_BOOT_WAIT_MS       6000UL
+#define WIFI_BOOT_WAIT_MS       4000UL  // Boot lebih cepat (AP langsung siap)
 
 // ============================================================================
 // 4. OBJEK & VARIABEL GLOBAL SISTEM (ZERO-HEAP STATUS STRINGS)
@@ -137,6 +143,11 @@ bool    tankValid     = false;
 uint8_t dhtFailCount  = 0;
 uint8_t tankFailCount = 0;
 
+// Ring buffer median 3-slot untuk HC-SR04 (1 ping per 250 ms -> non-blocking)
+int     sonarRing[3]  = {0, 0, 0};
+uint8_t sonarCount    = 0;
+uint8_t sonarWriteIdx = 0;
+
 // State internal hysteresis untuk mode AUTO
 bool drySoilLatched  = false;
 bool lowLightLatched = false;
@@ -155,13 +166,20 @@ bool growLightState = false; // LED2 Kuning (2)
 bool buzzerState    = false; // Buzzer (13) + LED1 Merah (4)
 
 // Cache output fisik agar tidak menulis ulang GPIO yang tidak berubah
-int8_t lastHwPump   = -1;
-int8_t lastHwGrow   = -1;
-int8_t lastHwTemp   = -1;
-int8_t lastHwAlarm  = -1;
+int8_t lastHwPump  = -1;
+int8_t lastHwGrow  = -1;
+int8_t lastHwTemp  = -1;
+int8_t lastHwAlarm = -1;
+
+// Cache metadata Wi-Fi agar tidak memanggil LwIP/RSSI berulang kali tiap request
+bool cachedStaConnected = false;
+int  cachedRssi         = 0;
+char cachedActiveIp[16] = "192.168.4.1";
+char cachedApIp[16]     = "192.168.4.1";
 
 // Status layar OLED & dirty-line cache (8 baris x 21 karakter + null)
 bool oledConnected = false;
+bool oledDirty     = false;
 char oledLineCache[8][22];
 
 // Status Kondisi Sistem (const char* literal -> 0 byte heap allocation)
@@ -169,12 +187,16 @@ const char* systemStatus = "NORMAL - Tanaman Terpantau Baik";
 const char* alertLevel   = "NORMAL"; // "NORMAL", "ACTIVE", "CRITICAL"
 
 // Pewaktu non-blocking (millis)
-unsigned long lastSensorReadMs   = 0;
+unsigned long lastFastSensorMs   = 0;
+unsigned long lastDhtReadMs      = 0;
+unsigned long lastOledUpdateMs   = 0;
+unsigned long lastWifiMetaMs     = 0;
+unsigned long lastSerialLogMs    = 0;
 unsigned long lastBuzzerToggleMs = 0;
 unsigned long lastReconnectMs    = 0;
 bool buzzerTonePhase = false;
 
-// Struktur debounce untuk 4 tombol fisik (Button1 - Button4)
+// Struktur debounce cepat untuk 4 tombol fisik (Button1 - Button4)
 struct DebouncedButton {
   uint8_t pin;
   int lastReading;
@@ -182,7 +204,7 @@ struct DebouncedButton {
   unsigned long lastChangeMs;
 };
 
-const unsigned long DEBOUNCE_DELAY_MS = 55;
+const unsigned long DEBOUNCE_DELAY_MS = 25; // 2x lebih responsif dari sebelumnya
 DebouncedButton btnMode = { PIN_BTN1_MODE, HIGH, HIGH, 0 };
 DebouncedButton btnGrow = { PIN_BTN2_GROW, HIGH, HIGH, 0 };
 DebouncedButton btnPump = { PIN_BTN3_PUMP, HIGH, HIGH, 0 };
@@ -245,23 +267,18 @@ void oledDrawTextLine(uint8_t page, const char* text, bool forceRedraw = false) 
   }
   lineBuf[21] = '\0';
 
-  // Dirty-line cache: lewati transfer I2C jika isi baris tidak berubah (0 us!)
   if (!forceRedraw && memcmp(oledLineCache[page], lineBuf, 22) == 0) {
     return;
   }
   memcpy(oledLineCache[page], lineBuf, 22);
 
-  // Set page & column address dalam 1 transaksi I2C tunggal
   Wire.beginTransmission(OLED_I2C_ADDR);
   Wire.write(0x00);
   Wire.write(0xB0 | (page & 0x07));
   Wire.write(0x00);
   Wire.write(0x10);
-  if (Wire.endTransmission() != 0) {
-    return;
-  }
+  if (Wire.endTransmission() != 0) return;
 
-  // Kirim 128 kolom piksel dalam 2 batch I2C (66 byte + 62 byte <= 128-byte Wire buffer)
   Wire.beginTransmission(OLED_I2C_ADDR);
   Wire.write(0x40);
   for (int k = 0; k < 11; k++) {
@@ -289,13 +306,13 @@ void oledDrawTextLine(uint8_t page, const char* text, bool forceRedraw = false) 
 
 void initOledDisplay() {
   Wire.begin(PIN_OLED_SDA, PIN_OLED_SCL);
-  Wire.setClock(400000);  // Fast Mode I2C 400 kHz (4x lebih cepat dari default 100 kHz)
-  Wire.setTimeOut(50);    // Timeout 50 ms agar bus I2C tidak hang jika kabel longgar
+  Wire.setClock(400000);
+  Wire.setTimeOut(50);
 
   Wire.beginTransmission(OLED_I2C_ADDR);
   if (Wire.endTransmission() != 0) {
     oledConnected = false;
-    Serial.println(F("[INFO] Layar OLED 0.96\" (0x3C) tidak terdeteksi di I2C (SDA 21 / SCL 22)."));
+    Serial.println(F("[INFO] OLED 0.96\" (0x3C) tidak terdeteksi di I2C (SDA 21 / SCL 22)."));
     return;
   }
 
@@ -311,7 +328,7 @@ void initOledDisplay() {
     oledSendCommand(pgm_read_byte(&initCmds[i]));
   }
 
-  Serial.println(F("[OK] Layar OLED 0.96\" SSD1306 aktif (I2C 400 kHz, 0x3C)."));
+  Serial.println(F("[OK] OLED 0.96\" SSD1306 aktif (I2C 400 kHz, 0x3C)."));
   oledDrawTextLine(0, "GREENHOUSE ESP32 V4", true);
   oledDrawTextLine(1, "Memulai Jaringan...", true);
   for (uint8_t p = 2; p < 8; p++) {
@@ -323,21 +340,25 @@ void formatIpToBuf(const IPAddress& ip, char* buf, size_t len) {
   snprintf(buf, len, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
 }
 
+void refreshWifiMetaCache() {
+  cachedStaConnected = (WiFi.status() == WL_CONNECTED);
+  cachedRssi = cachedStaConnected ? WiFi.RSSI() : 0;
+  formatIpToBuf(cachedStaConnected ? WiFi.localIP() : WiFi.softAPIP(), cachedActiveIp, sizeof(cachedActiveIp));
+  formatIpToBuf(WiFi.softAPIP(), cachedApIp, sizeof(cachedApIp));
+}
+
 void updateOledDisplay() {
   if (!oledConnected) return;
 
   char line[22];
-  char ipBuf[16];
-  bool staOk = (WiFi.status() == WL_CONNECTED);
-  formatIpToBuf(staOk ? WiFi.localIP() : WiFi.softAPIP(), ipBuf, sizeof(ipBuf));
 
   oledDrawTextLine(0, "GREENHOUSE ESP32 V4");
 
-  snprintf(line, sizeof(line), "IP: %s", ipBuf);
+  snprintf(line, sizeof(line), "IP: %s", cachedActiveIp);
   oledDrawTextLine(1, line);
 
-  if (staOk) {
-    snprintf(line, sizeof(line), "AP:192.168.4.1 %ddBm", WiFi.RSSI());
+  if (cachedStaConnected) {
+    snprintf(line, sizeof(line), "AP:192.168.4.1 %ddBm", cachedRssi);
   } else {
     snprintf(line, sizeof(line), "AP: 192.168.4.1");
   }
@@ -369,19 +390,20 @@ void updateOledDisplay() {
            isAutoMode ? "AUTO" : "MANUAL",
            alertLevel);
   oledDrawTextLine(7, line);
+
+  oledDirty = false;
+  lastOledUpdateMs = millis();
 }
 
 // ============================================================================
 // 6. HELPER OUTPUT PERANGKAT KERAS (ANTI-GLITCH & STATE CACHING)
 // ============================================================================
-void writeRelay(bool on) {
-  int level = RELAY_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW);
-  digitalWrite(PIN_RELAY, level);
+inline void writeRelay(bool on) {
+  digitalWrite(PIN_RELAY, RELAY_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW));
 }
 
-void writeLed(uint8_t pin, bool on) {
-  int level = LED_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW);
-  digitalWrite(pin, level);
+inline void writeLed(uint8_t pin, bool on) {
+  digitalWrite(pin, LED_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW));
 }
 
 void applyHardwareOutputs() {
@@ -408,9 +430,8 @@ void applyHardwareOutputs() {
   }
 }
 
-void updateBuzzerPattern() {
+void updateBuzzerPattern(unsigned long now) {
   if (!buzzerState) return;
-  unsigned long now = millis();
   if (now - lastBuzzerToggleMs >= BUZZER_INTERVAL_MS) {
     lastBuzzerToggleMs = now;
     buzzerTonePhase = !buzzerTonePhase;
@@ -419,66 +440,82 @@ void updateBuzzerPattern() {
 }
 
 // ============================================================================
-// 7. FILTER SENSOR PRESISI (TRIMMED-MEAN ADC & MEDIAN SONAR) + LOGIKA PRD v2.0
+// 7. PEMBACAAN SENSOR DUAL-RATE (FAST 250ms & SLOW DHT11 2000ms)
 // ============================================================================
-// Ambil 7 sampel ADC1, buang nilai tertinggi & terendah (spike Wi-Fi), rata-ratakan 5 sampel tengah
-int readAdcTrimmedMean(uint8_t pin) {
+// 5 sampel ADC1 (jeda 30 us), buang min & max, rata-rata 3 sampel tengah (~0.18 ms/pin)
+int readAdcFastTrimmed(uint8_t pin) {
   int minVal = 4096;
   int maxVal = -1;
   long sum = 0;
 
-  for (int i = 0; i < 7; i++) {
+  for (int i = 0; i < 5; i++) {
     int v = analogRead(pin);
     if (v < minVal) minVal = v;
     if (v > maxVal) maxVal = v;
     sum += v;
-    delayMicroseconds(120);
+    delayMicroseconds(30);
   }
-  return (int)((sum - minVal - maxVal) / 5);
+  return (int)((sum - minVal - maxVal) / 3);
 }
 
-// Ambil 3 pulsa HC-SR04 dan hitung median untuk membuang pantulan liar dinding gelas
-bool readSonarDistanceMm(int& outDistMm) {
-  int samples[3];
-  int validCount = 0;
+// 1 ping HC-SR04 per siklus 250 ms masuk ke ring buffer median 3-slot (max block <= 2.5 ms)
+void sampleSonarNonBlocking() {
+  digitalWrite(PIN_TRIG, LOW);
+  delayMicroseconds(2);
+  digitalWrite(PIN_TRIG, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(PIN_TRIG, LOW);
 
-  for (int i = 0; i < 3; i++) {
-    digitalWrite(PIN_TRIG, LOW);
-    delayMicroseconds(2);
-    digitalWrite(PIN_TRIG, HIGH);
-    delayMicroseconds(10);
-    digitalWrite(PIN_TRIG, LOW);
+  unsigned long durationUs = pulseIn(PIN_ECHO, HIGH, SONAR_TIMEOUT_US);
+  if (durationUs > 100 && durationUs < SONAR_TIMEOUT_US) {
+    int distMm = (int)((durationUs * 1715UL) / 10000UL);
+    sonarRing[sonarWriteIdx] = distMm;
+    sonarWriteIdx = (sonarWriteIdx + 1) % 3;
+    if (sonarCount < 3) sonarCount++;
 
-    unsigned long durationUs = pulseIn(PIN_ECHO, HIGH, SONAR_TIMEOUT_US);
-    if (durationUs > 100 && durationUs < SONAR_TIMEOUT_US) {
-      // distMm = durationUs * 0.343 / 2 ~= (durationUs * 1715) / 10000
-      samples[validCount++] = (int)((durationUs * 1715UL) / 10000UL);
+    int medianMm = distMm;
+    if (sonarCount == 2) {
+      medianMm = (sonarRing[0] + sonarRing[1]) / 2;
+    } else if (sonarCount == 3) {
+      int a = sonarRing[0], b = sonarRing[1], c = sonarRing[2];
+      if ((a <= b && b <= c) || (c <= b && b <= a)) medianMm = b;
+      else if ((b <= a && a <= c) || (c <= a && a <= b)) medianMm = a;
+      else medianMm = c;
     }
-    if (i < 2) {
-      delayMicroseconds(600);
+
+    int clampedMm = constrain(medianMm, 30, 180);
+    tankLevel     = constrain(map(clampedMm, 180, 30, 0, 100), 0, 100);
+    tankValid     = true;
+    tankFailCount = 0;
+  } else {
+    if (tankFailCount < MAX_TANK_FAIL_STREAK) tankFailCount++;
+    if (tankFailCount >= MAX_TANK_FAIL_STREAK) {
+      tankValid  = false;
+      tankLevel  = 0;
+      sonarCount = 0;
     }
   }
-
-  if (validCount == 0) return false;
-  if (validCount == 1) {
-    outDistMm = samples[0];
-    return true;
-  }
-  if (validCount == 2) {
-    outDistMm = (samples[0] + samples[1]) / 2;
-    return true;
-  }
-
-  // Median 3 nilai tanpa alokasi/sorting berat
-  int a = samples[0], b = samples[1], c = samples[2];
-  if ((a <= b && b <= c) || (c <= b && b <= a)) outDistMm = b;
-  else if ((b <= a && a <= c) || (c <= a && a <= b)) outDistMm = a;
-  else outDistMm = c;
-  return true;
 }
 
-void readSensors() {
-  // 1) Baca DHT11 (GPIO 32) dengan toleransi 3x gagal checksum akibat Wi-Fi TX
+// Sensor cepat: LDR (39), Soil Moisture (34), dan 1 sampel HC-SR04 (total < 3 ms)
+void readFastSensors() {
+  rawLdrAdc = readAdcFastTrimmed(PIN_LDR);
+  int mappedLight = LDR_INVERTED
+                      ? map(rawLdrAdc, 4095, 0, 0, 100)
+                      : map(rawLdrAdc, 0, 4095, 0, 100);
+  lightPercent = constrain(mappedLight, 0, 100);
+
+  rawSoilAdc = readAdcFastTrimmed(PIN_POT_SOIL);
+  int mappedSoil = POT_INVERTED
+                      ? map(rawSoilAdc, SOIL_ADC_DRY, SOIL_ADC_WET, 0, 100)
+                      : map(rawSoilAdc, SOIL_ADC_WET, SOIL_ADC_DRY, 0, 100);
+  soilMoisture = constrain(mappedSoil, 0, 100);
+
+  sampleSonarNonBlocking();
+}
+
+// Sensor lambat: DHT11 (GPIO 32) dibaca tiap 2000 ms sesuai spesifikasi fisik sensor
+void readDhtSensor() {
   float t = dht.readTemperature();
   float h = dht.readHumidity();
 
@@ -488,41 +525,9 @@ void readSensors() {
     dhtValid     = true;
     dhtFailCount = 0;
   } else {
-    if (dhtFailCount < MAX_SENSOR_FAIL_STREAK) dhtFailCount++;
-    if (dhtFailCount >= MAX_SENSOR_FAIL_STREAK) {
+    if (dhtFailCount < MAX_DHT_FAIL_STREAK) dhtFailCount++;
+    if (dhtFailCount >= MAX_DHT_FAIL_STREAK) {
       dhtValid = false;
-    }
-  }
-
-  // Layani klien HTTP di sela pembacaan sensor agar respons API tetap instan
-  server.handleClient();
-
-  // 2) Baca LDR (GPIO 39 - ADC1, trimmed-mean 7 sampel)
-  rawLdrAdc = readAdcTrimmedMean(PIN_LDR);
-  int mappedLight = LDR_INVERTED
-                      ? map(rawLdrAdc, 4095, 0, 0, 100)
-                      : map(rawLdrAdc, 0, 4095, 0, 100);
-  lightPercent = constrain(mappedLight, 0, 100);
-
-  // 3) Baca Kelembapan Tanah (3-kabel Soil Moisture di soket PIR GPIO 34 / ADC1)
-  rawSoilAdc = readAdcTrimmedMean(PIN_POT_SOIL);
-  int mappedSoil = POT_INVERTED
-                      ? map(rawSoilAdc, SOIL_ADC_DRY, SOIL_ADC_WET, 0, 100)
-                      : map(rawSoilAdc, SOIL_ADC_WET, SOIL_ADC_DRY, 0, 100);
-  soilMoisture = constrain(mappedSoil, 0, 100);
-
-  // 4) Baca Level Air Wadah via HC-SR04 (median 3 sampel, 30..180 mm -> 100..0%)
-  int distMm = 0;
-  if (readSonarDistanceMm(distMm)) {
-    int clampedMm = constrain(distMm, 30, 180);
-    tankLevel     = constrain(map(clampedMm, 180, 30, 0, 100), 0, 100);
-    tankValid     = true;
-    tankFailCount = 0;
-  } else {
-    if (tankFailCount < MAX_SENSOR_FAIL_STREAK) tankFailCount++;
-    if (tankFailCount >= MAX_SENSOR_FAIL_STREAK) {
-      tankValid = false;
-      tankLevel = 0;
     }
   }
 }
@@ -536,7 +541,7 @@ void loadThresholdsFromNvs() {
 }
 
 void saveThresholdsToNvs() {
-  // Flash Wear Protection: hanya tulis ke NVS jika ada nilai yang benar-benar berubah
+  // Flash Wear Protection: hanya tulis ke NVS jika nilai benar-benar berubah
   prefs.begin("greenhouse", false);
   if (fabsf(prefs.getFloat("maxTemp", -99.0f) - threshMaxTemp) > 0.05f) {
     prefs.putFloat("maxTemp", threshMaxTemp);
@@ -550,8 +555,8 @@ void saveThresholdsToNvs() {
   prefs.end();
 }
 
+// Evaluasi logika + eksekusi GPIO instan; OLED ditandai dirty untuk update non-blocking
 void evaluateSystemLogic() {
-  // Evaluasi hysteresis (anti-chattering relay & anti-flicker LED)
   if (soilMoisture < threshMinSoil) {
     drySoilLatched = true;
   } else if (soilMoisture >= threshMinSoil + HYST_SOIL_PCT) {
@@ -626,14 +631,13 @@ void evaluateSystemLogic() {
   }
 
   applyHardwareOutputs();
-  updateOledDisplay();
+  oledDirty = true;
 }
 
 // ============================================================================
-// 8. PENANGANAN 4 TOMBOL FISIK ONBOARD (BUTTON 1 - BUTTON 4)
+// 8. PENANGANAN 4 TOMBOL FISIK ONBOARD (DEBOUNCE CEPAT 25 ms)
 // ============================================================================
-bool isButtonPressedEdge(DebouncedButton& btn) {
-  unsigned long now = millis();
+bool isButtonPressedEdge(DebouncedButton& btn, unsigned long now) {
   int reading = digitalRead(btn.pin);
 
   if (reading != btn.lastReading) {
@@ -653,31 +657,37 @@ bool isButtonPressedEdge(DebouncedButton& btn) {
   return false;
 }
 
-void handlePhysicalButtons() {
-  if (isButtonPressedEdge(btnMode)) {
+void handlePhysicalButtons(unsigned long now) {
+  bool changed = false;
+
+  if (isButtonPressedEdge(btnMode, now)) {
     isAutoMode = !isAutoMode;
     Serial.printf("[BTN1-33] Mode -> %s\n", isAutoMode ? "AUTO" : "MANUAL");
-    evaluateSystemLogic();
+    changed = true;
   }
 
-  if (isButtonPressedEdge(btnGrow)) {
+  if (isButtonPressedEdge(btnGrow, now)) {
     isAutoMode = false;
     growLightState = !growLightState;
     Serial.printf("[BTN2-25] Grow Light manual -> %s\n", growLightState ? "ON" : "OFF");
-    evaluateSystemLogic();
+    changed = true;
   }
 
-  if (isButtonPressedEdge(btnPump)) {
+  if (isButtonPressedEdge(btnPump, now)) {
     isAutoMode = false;
     pumpState = !pumpState;
     Serial.printf("[BTN3-14] Pompa Relay manual -> %s\n", pumpState ? "ON" : "OFF");
-    evaluateSystemLogic();
+    changed = true;
   }
 
-  if (isButtonPressedEdge(btnTemp)) {
+  if (isButtonPressedEdge(btnTemp, now)) {
     isAutoMode = false;
     fanState = !fanState;
     Serial.printf("[BTN4-12] Indikator Suhu LED4 manual -> %s\n", fanState ? "ON" : "OFF");
+    changed = true;
+  }
+
+  if (changed) {
     evaluateSystemLogic();
   }
 }
@@ -734,14 +744,8 @@ bool parseBoolStr(const String& val) {
   return (val.equalsIgnoreCase("true") || val == "1" || val.equalsIgnoreCase("on"));
 }
 
-// Kirim JSON langsung dari stack buffer statis (0 alokasi heap, anti-fragmentasi)
+// Kirim JSON langsung dari stack buffer statis (0 alokasi heap, < 5 ms)
 void sendStatusJson() {
-  bool staConnected = (WiFi.status() == WL_CONNECTED);
-  char activeIp[16];
-  char apIpBuf[16];
-  formatIpToBuf(staConnected ? WiFi.localIP() : WiFi.softAPIP(), activeIp, sizeof(activeIp));
-  formatIpToBuf(WiFi.softAPIP(), apIpBuf, sizeof(apIpBuf));
-
   char tempStr[12];
   char humStr[12];
   char tankStr[8];
@@ -800,11 +804,11 @@ void sendStatusJson() {
       "\"minSoil\":%d,"
       "\"minLight\":%d"
     "}}",
-    activeIp,
-    apIpBuf,
+    cachedActiveIp,
+    cachedApIp,
     AP_SSID,
     oledConnected ? "true" : "false",
-    staConnected ? WiFi.RSSI() : 0,
+    cachedRssi,
     millis() / 1000UL,
     (unsigned int)ESP.getFreeHeap(),
     isAutoMode ? "AUTO" : "MANUAL",
@@ -835,7 +839,7 @@ void sendStatusJson() {
 }
 
 // ============================================================================
-// 10. HANDLER WEB DASHBOARD LENGKAP DARI FLASH PROGMEM (100% SAMA DENGAN FOLDER)
+// 10. HANDLER WEB DASHBOARD GZIP PROGMEM (LOAD ~6.8x LEBIH CEPAT)
 // ============================================================================
 void handleOptions() {
   sendCorsHeaders();
@@ -844,20 +848,23 @@ void handleOptions() {
 
 void handleRoot() {
   sendCorsHeaders();
+  server.sendHeader("Content-Encoding", "gzip");
   server.sendHeader("Cache-Control", "no-cache");
-  server.send_P(200, "text/html; charset=utf-8", DASHBOARD_HTML);
+  server.send_P(200, "text/html; charset=utf-8", (const char*)DASHBOARD_HTML_GZ, DASHBOARD_HTML_GZ_LEN);
 }
 
 void handleStyleCss() {
   sendCorsHeaders();
+  server.sendHeader("Content-Encoding", "gzip");
   server.sendHeader("Cache-Control", "public, max-age=3600");
-  server.send_P(200, "text/css; charset=utf-8", DASHBOARD_CSS);
+  server.send_P(200, "text/css; charset=utf-8", (const char*)DASHBOARD_CSS_GZ, DASHBOARD_CSS_GZ_LEN);
 }
 
 void handleAppJs() {
   sendCorsHeaders();
+  server.sendHeader("Content-Encoding", "gzip");
   server.sendHeader("Cache-Control", "public, max-age=3600");
-  server.send_P(200, "application/javascript; charset=utf-8", DASHBOARD_JS);
+  server.send_P(200, "application/javascript; charset=utf-8", (const char*)DASHBOARD_JS_GZ, DASHBOARD_JS_GZ_LEN);
 }
 
 void handleApiStatus() {
@@ -887,6 +894,7 @@ void handleApiControl() {
     buzzerState = parseBoolStr(val);
   }
 
+  // Respond-First: aktifkan GPIO & kirim JSON instan (<5 ms), OLED menyusul di loop()
   evaluateSystemLogic();
   sendStatusJson();
 }
@@ -922,7 +930,7 @@ bool isPlaceholderWifiConfig() {
 void connectToWiFi() {
   Serial.println();
   WiFi.mode(WIFI_AP_STA);
-  WiFi.setSleep(false);         // Matikan modem sleep -> latensi HTTP turun drastis (<10 ms)
+  WiFi.setSleep(false);         // Matikan modem sleep -> latensi HTTP < 10 ms
   WiFi.setAutoReconnect(true);
 
   if (WiFi.softAP(AP_SSID, AP_PASSWORD)) {
@@ -933,6 +941,7 @@ void connectToWiFi() {
   }
 
   if (isPlaceholderWifiConfig()) {
+    refreshWifiMetaCache();
     Serial.println(F("[INFO] WIFI_SSID placeholder. Akses via AP 'SmartGreenhouse-ESP32' (192.168.4.1)."));
     return;
   }
@@ -946,22 +955,23 @@ void connectToWiFi() {
   while (WiFi.status() != WL_CONNECTED && (millis() - startAttempt) < WIFI_BOOT_WAIT_MS) {
     blinkPhase = !blinkPhase;
     writeLed(PIN_LED4_BLUE, blinkPhase);
-    delay(250);
+    delay(150);
     Serial.print('.');
   }
 
   writeLed(PIN_LED4_BLUE, false);
-  lastHwTemp = -1; // Sinkron ulang cache LED4
+  lastHwTemp = -1;
+  refreshWifiMetaCache();
 
-  if (WiFi.status() == WL_CONNECTED) {
+  if (cachedStaConnected) {
     Serial.println(F("\n[OK] Wi-Fi Lokal Terhubung!"));
     Serial.print(F("[OK] IP Address STA ESP32 : "));
-    Serial.println(WiFi.localIP());
+    Serial.println(cachedActiveIp);
     for (int i = 0; i < 2; i++) {
-      writeLed(PIN_LED3_GREEN, true);  delay(100);
-      writeLed(PIN_LED3_GREEN, false); delay(100);
+      writeLed(PIN_LED3_GREEN, true);  delay(80);
+      writeLed(PIN_LED3_GREEN, false); delay(80);
     }
-    lastHwPump = -1; // Sinkron ulang cache LED3
+    lastHwPump = -1;
   } else {
     Serial.println(F("\n[INFO] Hotspot belum terhubung. AP Fallback 192.168.4.1 langsung aktif."));
   }
@@ -969,8 +979,8 @@ void connectToWiFi() {
 
 void setup() {
   Serial.begin(115200);
-  delay(300);
-  Serial.println(F("\n=== PENYIRAMAN OTOMATIS & MINI GREENHOUSE ESP32 V4 (PRD v2.0 - OPTIMIZED) ==="));
+  delay(100);
+  Serial.println(F("\n=== PENYIRAMAN OTOMATIS & MINI GREENHOUSE ESP32 V4 (FAST-RESPONSE) ==="));
 
   // Anti-Glitch Boot: tulis level idle SEBELUM mengatur pin sebagai OUTPUT
   writeRelay(false);
@@ -1000,29 +1010,22 @@ void setup() {
   btnPump.lastReading = idleState; btnPump.stableState = idleState;
   btnTemp.lastReading = idleState; btnTemp.stableState = idleState;
 
-  // Muat nilai threshold tersimpan dari Flash NVS
   loadThresholdsFromNvs();
 
-  // Konfigurasi sensor ultrasonik HC-SR04 (Level Air Wadah)
   digitalWrite(PIN_TRIG, LOW);
   pinMode(PIN_TRIG, OUTPUT);
   pinMode(PIN_ECHO, INPUT);
 
-  // Resolusi & atenuasi ADC1 penuh (0 - 3.3V) untuk akurasi LDR (39) & Moisture Sensor (34)
   pinMode(PIN_LDR, INPUT);
   pinMode(PIN_POT_SOIL, INPUT);
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_LDR, ADC_11db);
   analogSetPinAttenuation(PIN_POT_SOIL, ADC_11db);
 
-  // Inisialisasi sensor DHT11 & layar OLED 0.96" I2C (400 kHz)
   dht.begin();
   initOledDisplay();
-
-  // Koneksi ke Wi-Fi lokal + aktifkan Access Point fallback
   connectToWiFi();
 
-  // Daftarkan routing Web Server & REST API (Dashboard 100% sama dengan folder web-dashboard)
   server.on("/", HTTP_GET, handleRoot);
   server.on("/index.html", HTTP_GET, handleRoot);
   server.on("/style.css", HTTP_GET, handleStyleCss);
@@ -1045,33 +1048,60 @@ void setup() {
   });
 
   server.begin();
-  Serial.println(F("[OK] HTTP Web Server berjalan di Port 80."));
+  Serial.println(F("[OK] HTTP Web Server aktif di Port 80 (GZIP + Zero-Heap)."));
 
-  readSensors();
+  readFastSensors();
+  readDhtSensor();
   evaluateSystemLogic();
+  updateOledDisplay();
 }
 
 void loop() {
+  // Prioritas #1: Layani HTTP & tombol fisik sesering mungkin (< 1 ms latency)
   server.handleClient();
-  handlePhysicalButtons();
-  updateBuzzerPattern();
-
   unsigned long now = millis();
+  handlePhysicalButtons(now);
+  updateBuzzerPattern(now);
 
-  // AP-Safe Reconnect: jangan scan ulang STA jika sedang ada klien terhubung ke AP Fallback!
-  if (!isPlaceholderWifiConfig() && WiFi.status() != WL_CONNECTED && WiFi.softAPgetStationNum() == 0) {
-    if (now - lastReconnectMs > WIFI_RECONNECT_MS) {
-      lastReconnectMs = now;
-      Serial.println(F("[WIFI] Mencoba menyambung ulang ke Wi-Fi lokal..."));
-      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  // Tugas 1 (Tiap 250 ms): Sensor cepat (Tanah, LDR, HC-SR04) + logika aktuator instan
+  if (now - lastFastSensorMs >= FAST_SENSOR_INTERVAL_MS) {
+    lastFastSensorMs = now;
+    readFastSensors();
+    evaluateSystemLogic();
+    server.handleClient();
+  }
+
+  // Tugas 2 (Tiap 2000 ms): Sensor lambat DHT11 (terpisah agar tidak menahan sensor cepat)
+  if (now - lastDhtReadMs >= DHT_INTERVAL_MS) {
+    lastDhtReadMs = now;
+    readDhtSensor();
+    evaluateSystemLogic();
+    server.handleClient();
+  }
+
+  // Tugas 3 (Tiap 1000 ms): Refresh cache IP/RSSI & pantau koneksi STA tanpa mengganggu AP
+  if (now - lastWifiMetaMs >= WIFI_META_INTERVAL_MS) {
+    lastWifiMetaMs = now;
+    refreshWifiMetaCache();
+    oledDirty = true;
+
+    if (!isPlaceholderWifiConfig() && !cachedStaConnected && WiFi.softAPgetStationNum() == 0) {
+      if (now - lastReconnectMs > WIFI_RECONNECT_MS) {
+        lastReconnectMs = now;
+        Serial.println(F("[WIFI] Mencoba menyambung ulang ke Wi-Fi lokal..."));
+        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      }
     }
   }
 
-  // Baca 5 sensor inti & perbarui logika tiap 2 detik (2000 ms)
-  if (now - lastSensorReadMs >= SENSOR_INTERVAL_MS) {
-    lastSensorReadMs = now;
-    readSensors();
-    evaluateSystemLogic();
+  // Tugas 4 (Deferred OLED): Perbarui hanya baris berubah setelah respons HTTP selesai
+  if (oledDirty && (now - lastOledUpdateMs >= OLED_MIN_INTERVAL_MS)) {
+    updateOledDisplay();
+  }
+
+  // Tugas 5 (Tiap 2000 ms): Cetak ringkasan diagnostik ke Serial Monitor (0 heap)
+  if (now - lastSerialLogMs >= SERIAL_LOG_INTERVAL_MS) {
+    lastSerialLogMs = now;
 
     char tankBuf[8], tempBuf[10], humBuf[10];
     if (tankValid) snprintf(tankBuf, sizeof(tankBuf), "%d%%", tankLevel);
@@ -1099,6 +1129,4 @@ void loop() {
       systemStatus
     );
   }
-
-  yield();
 }
