@@ -43,6 +43,7 @@ module.exports = async function handler(req, res) {
   state.sensors = { ...state.sensors, ...body.sensors };
   if (body.actuators) state.actuators = { ...state.actuators, ...body.actuators };
   if (body.thresholds) state.thresholds = { ...state.thresholds, ...body.thresholds };
+  if (body.agronomy) state.agronomy = { ...state.agronomy, ...body.agronomy };
 
   // Acknowledge command if ESP32 reports applied seq
   const ackControlSeq = Number(body.ackControlSeq || 0);

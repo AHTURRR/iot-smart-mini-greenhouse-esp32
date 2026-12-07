@@ -174,6 +174,40 @@
           <div id="noteLight" class="sensor-note mono">Batas grow light: &lt; 35%</div>
         </article>
       </div>
+
+      <!-- BARIS KETIGA: MULTI-SENSOR DECISION ENGINE (OPSI 1: PROFIL, VPD ADAPTIF, FASE CAHAYA) -->
+      <div class="agronomy-strip" aria-label="Agronomy Decision Engine">
+        <div class="agro-cell">
+          <div class="agro-head">
+            <span class="agro-label">Profil Tanaman Aktif</span>
+            <span id="valProfileBadge" class="inline-state mono">CABAI</span>
+          </div>
+          <div id="noteProfile" class="sensor-note mono">Target tanah: mulai &lt; 40% &rarr; stop &gt;= 60%</div>
+        </div>
+
+        <div class="agro-cell">
+          <div class="agro-head">
+            <span class="agro-label">Indeks Penguapan (VPD)</span>
+            <span id="vpdZoneBadge" class="inline-state mono">TIDAK ADA DATA</span>
+          </div>
+          <div class="agro-val-row">
+            <strong id="valVpd" class="agro-val mono">--</strong>
+            <span class="sensor-unit mono">kPa</span>
+            <span id="noteVpd" class="sensor-note mono">Ambang adaptif: 0%</span>
+          </div>
+        </div>
+
+        <div class="agro-cell">
+          <div class="agro-head">
+            <span class="agro-label">Fase Cahaya Harian</span>
+            <span id="lightPhaseBadge" class="inline-state mono">FASE TERANG</span>
+          </div>
+          <div class="agro-val-row">
+            <strong id="valLightPhase" class="agro-val mono">--</strong>
+            <span id="noteLightPhase" class="sensor-note mono">Kuota 12.0 jam/24j</span>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- MAIN OPERATIONAL WORKSPACE -->
@@ -313,9 +347,25 @@ GET /api/status ...</pre>
           </div>
         </div>
 
-        <!-- THRESHOLD CALIBRATION (NVS FLASH ESP32) -->
+        <!-- PROFIL TANAMAN (OPSI 1) & THRESHOLD CALIBRATION (NVS FLASH ESP32) -->
         <div class="threshold-box">
-          <h3>Ambang Batas Otomatis (Tersimpan di NVS ESP32)</h3>
+          <h3>Profil Tanaman (1-Klik Preset NVS)</h3>
+          <div class="profile-bar" role="group" aria-label="Pilih Profil Tanaman">
+            <button class="profile-btn" type="button" data-profile="SELADA" disabled>
+              <strong>Selada / Sawi</strong>
+              <span class="mono">55&ndash;72% &bull; 29&deg;C</span>
+            </button>
+            <button class="profile-btn" type="button" data-profile="CABAI" disabled>
+              <strong>Cabai / Tomat</strong>
+              <span class="mono">40&ndash;60% &bull; 31&deg;C</span>
+            </button>
+            <button class="profile-btn" type="button" data-profile="SUKULEN" disabled>
+              <strong>Sukulen / Kaktus</strong>
+              <span class="mono">20&ndash;35% &bull; 34&deg;C</span>
+            </button>
+          </div>
+
+          <h3 class="threshold-subhead">Ambang Batas Manual (NVS ESP32)</h3>
           <form id="thresholdForm" class="threshold-grid">
             <div class="field-block">
               <label for="inpMinSoil">Tanah Min (%)</label>

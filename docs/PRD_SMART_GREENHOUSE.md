@@ -199,14 +199,27 @@ Sensor dibaca setiap **2000 ms** (analog dirata-rata 5 sampel). Data dan satuan:
 | Kelembapan udara | % RH | DHT11 |
 | Intensitas cahaya | % (0–100) | LDR |
 
-### FR-02 Kendali Otomatis (AUTO) dan Threshold
-Threshold awal (dapat diubah dari web, tersimpan permanen di NVS): `minSoil = 40%`, `maxTemp = 31.0 °C`, `minLight = 35%`. Batas air minimum tetap `15%`.
+### FR-02 Kendali Otomatis (AUTO), Profil Tanaman & VPD Adaptif (Opsi 1)
+Threshold awal tersimpan permanen di Flash NVS (`<Preferences.h>`). Pengguna dapat memilih **1-Klik Profil Tanaman** dari Web Dashboard:
 
-1. **Penyiraman:** `soil < minSoil` **dan** `tankLevel >= 15%` → relay ON, LED3 ON.
+| Profil | Mulai Siram (`minSoil`) | Berhenti Siram (`stopSoil`) | Suhu Maks (`maxTemp`) | Cahaya Min (`minLight`) | Kuota Terang/Hari |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `SELADA` (Sayur Daun) | `55%` | `72%` | `29.0 °C` | `45%` | `14.0 jam` |
+| `CABAI` *(Default)* | `40%` | `60%` | `31.0 °C` | `35%` | `12.0 jam` |
+| `SUKULEN` (Kaktus) | `20%` | `35%` | `34.0 °C` | `30%` | `10.0 jam` |
+
+**Perhitungan Agronomi `VPD` (*Vapor Pressure Deficit*, `kPa`) dari `DHT11` (Rumus Tetens):**
+- `SVP = 0.6108 * exp((17.27 * T) / (T + 237.3))` dan `VPD = SVP * (1 - RH/100)`.
+- `VPD > 1.5 kPa` (*Stres Transpirasi*): ambang siram efektif dinaikkan **`+5%`** (`effectiveMinSoil = minSoil + 5`).
+- `VPD < 0.4 kPa` (*Udara Lembap*): ambang siram diturunkan **`-3%`** agar akar tidak terlalu basah.
+- `0.4 – 1.5 kPa` (*Zona Ideal*): memakai ambang normal (`0%`).
+
+**Aturan otomasi:**
+1. **Penyiraman Adaptif + Histeresis:** `soil < effectiveMinSoil` **dan** `tankLevel >= 15%` → relay ON, LED3 ON; berhenti penuh saat `soil >= effectiveStopSoil`.
 2. **Proteksi pompa kering:** `tankLevel < 15%` → pompa dipaksa OFF, alarm aktif.
-3. **Grow light:** `light < minLight` → LED2 ON.
+3. **Grow light & Fase Cahaya Harian:** `light < minLight` → LED2 ON, **kecuali** akumulasi jam terang 24 jam sudah mencapai kuota profil (`lightRestActive = true` agar tanaman punya fase gelap istirahat).
 4. **Suhu tinggi:** `temperature > maxTemp` → LED4 ON.
-5. **Alarm kritis:** `(soil < minSoil dan tankLevel < 15%)`, atau `temperature >= maxTemp + 2`, atau `(temperature > maxTemp dan soil < minSoil)` → Buzzer + LED1 ON.
+5. **Alarm kritis:** `(soil < effectiveMinSoil dan tankLevel < 15%)`, atau `temperature >= maxTemp + 2`, atau `(temperature > maxTemp dan soil < effectiveMinSoil)` → Buzzer + LED1 ON.
 
 ### FR-03 Kendali Manual
 Mode MANUAL dipilih dari web atau Button1. Pompa, grow light, indikator suhu, dan buzzer mengikuti perintah pengguna (web atau Button2–4) hingga kembali ke AUTO. Proteksi pompa kering tetap berlaku.

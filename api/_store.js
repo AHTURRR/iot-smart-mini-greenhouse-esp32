@@ -41,7 +41,20 @@ function defaultState() {
     thresholds: {
       maxTemp: 31.0,
       minSoil: 40,
+      stopSoil: 60,
       minLight: 35,
+      maxLightHours: 12.0,
+    },
+    agronomy: {
+      profile: "CABAI",
+      vpd: null,
+      vpdZone: "N/A",
+      vpdOffset: 0,
+      effectiveMinSoil: 40,
+      effectiveStopSoil: 60,
+      lightHours: 0,
+      maxLightHours: 12.0,
+      lightRestActive: false,
     },
     pendingControl: null,
     pendingThreshold: null,
@@ -175,6 +188,14 @@ function buildPublicStatus(state) {
         },
     actuators: state.actuators,
     thresholds: state.thresholds,
+    agronomy: isFresh
+      ? state.agronomy
+      : {
+          ...state.agronomy,
+          vpd: null,
+          vpdZone: "N/A",
+          vpdOffset: 0,
+        },
   };
 }
 

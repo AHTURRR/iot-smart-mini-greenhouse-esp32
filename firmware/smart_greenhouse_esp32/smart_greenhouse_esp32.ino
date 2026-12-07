@@ -37,6 +37,7 @@
 #include <Wire.h>
 #include <Preferences.h>
 #include <DHT.h>
+#include <math.h>
 #include "web_dashboard_assets.h"
 
 // ============================================================================
@@ -182,10 +183,24 @@ bool highTempLatched = false;
 // Alasan status pompa terkini (untuk debugging langsung di Serial & /api/debug)
 const char* pumpReason = "OFF: inisialisasi";
 
-// Ambang batas otomatis (Threshold) - tersimpan permanen di Flash NVS
-float threshMaxTemp  = 31.0f; // C
-int   threshMinSoil  = 40;    // %
-int   threshMinLight = 35;    // %
+// Ambang batas otomatis (Threshold) & Opsi 1 (Profil Tanaman + VPD + Fase Cahaya) - tersimpan di NVS
+char  plantProfile[12]   = "CABAI"; // "SELADA" | "CABAI" | "SUKULEN" | "CUSTOM"
+float threshMaxTemp      = 31.0f;   // C
+int   threshMinSoil      = 40;      // % (mulai siram)
+int   threshStopSoil     = 60;      // % (berhenti siram - histeresis agronomi)
+int   threshMinLight     = 35;      // %
+float threshMaxLightHrs  = 12.0f;   // jam terang maks / 24 jam sebelum fase gelap istirahat
+
+// Hasil kalkulasi Multi-Sensor Decision Engine (Opsi 1)
+float       vpdKpa            = 0.0f;
+const char* vpdZone           = "N/A"; // "LOW_HUMID" | "IDEAL" | "HIGH_STRESS" | "N/A"
+int         vpdOffsetPct      = 0;     // -3%, 0%, atau +5%
+int         effectiveMinSoil  = 40;
+int         effectiveStopSoil = 60;
+unsigned long lightDayStartMs = 0;
+unsigned long lightExposureMs = 0;
+unsigned long lastLightTrackMs = 0;
+bool        lightRestActive   = false;
 
 // Mode Operasi & Status Aktuator
 bool isAutoMode     = true;
@@ -578,38 +593,136 @@ void readDhtSensor() {
   }
 }
 
+void applyPlantProfilePreset(const char* name) {
+  if (strcasecmp(name, "SELADA") == 0) {
+    strcpy(plantProfile, "SELADA");
+    threshMinSoil     = 55;
+    threshStopSoil    = 72;
+    threshMaxTemp     = 29.0f;
+    threshMinLight    = 45;
+    threshMaxLightHrs = 14.0f;
+  } else if (strcasecmp(name, "CABAI") == 0) {
+    strcpy(plantProfile, "CABAI");
+    threshMinSoil     = 40;
+    threshStopSoil    = 60;
+    threshMaxTemp     = 31.0f;
+    threshMinLight    = 35;
+    threshMaxLightHrs = 12.0f;
+  } else if (strcasecmp(name, "SUKULEN") == 0) {
+    strcpy(plantProfile, "SUKULEN");
+    threshMinSoil     = 20;
+    threshStopSoil    = 35;
+    threshMaxTemp     = 34.0f;
+    threshMinLight    = 30;
+    threshMaxLightHrs = 10.0f;
+  } else {
+    strcpy(plantProfile, "CUSTOM");
+  }
+}
+
 void loadThresholdsFromNvs() {
   prefs.begin("greenhouse", true);
-  threshMaxTemp  = prefs.getFloat("maxTemp", 31.0f);
-  threshMinSoil  = prefs.getInt("minSoil", 40);
-  threshMinLight = prefs.getInt("minLight", 35);
+  String savedProf = prefs.getString("profile", "CABAI");
+  savedProf.toUpperCase();
+  if (savedProf == "SELADA" || savedProf == "CABAI" || savedProf == "SUKULEN" || savedProf == "CUSTOM") {
+    strncpy(plantProfile, savedProf.c_str(), sizeof(plantProfile) - 1);
+    plantProfile[sizeof(plantProfile) - 1] = '\0';
+  } else {
+    strcpy(plantProfile, "CABAI");
+  }
+  threshMaxTemp     = prefs.getFloat("maxTemp", 31.0f);
+  threshMinSoil     = prefs.getInt("minSoil", 40);
+  threshStopSoil    = prefs.getInt("stopSoil", 60);
+  threshMinLight    = prefs.getInt("minLight", 35);
+  threshMaxLightHrs = prefs.getFloat("maxLightH", 12.0f);
+  if (threshStopSoil < threshMinSoil + HYST_SOIL_PCT) {
+    threshStopSoil = constrain(threshMinSoil + 15, threshMinSoil + HYST_SOIL_PCT, 98);
+  }
   prefs.end();
 }
 
 void saveThresholdsToNvs() {
   // Flash Wear Protection: hanya tulis ke NVS jika nilai benar-benar berubah
   prefs.begin("greenhouse", false);
+  if (prefs.getString("profile", "") != String(plantProfile)) {
+    prefs.putString("profile", plantProfile);
+  }
   if (fabsf(prefs.getFloat("maxTemp", -99.0f) - threshMaxTemp) > 0.05f) {
     prefs.putFloat("maxTemp", threshMaxTemp);
   }
   if (prefs.getInt("minSoil", -1) != threshMinSoil) {
     prefs.putInt("minSoil", threshMinSoil);
   }
+  if (prefs.getInt("stopSoil", -1) != threshStopSoil) {
+    prefs.putInt("stopSoil", threshStopSoil);
+  }
   if (prefs.getInt("minLight", -1) != threshMinLight) {
     prefs.putInt("minLight", threshMinLight);
+  }
+  if (fabsf(prefs.getFloat("maxLightH", -1.0f) - threshMaxLightHrs) > 0.05f) {
+    prefs.putFloat("maxLightH", threshMaxLightHrs);
   }
   prefs.end();
 }
 
+// Hitung VPD (Vapor Pressure Deficit, kPa) dari DHT11 menggunakan rumus Tetens
+void updateAgronomyMetrics(unsigned long now) {
+  if (dhtValid) {
+    float svp = 0.6108f * expf((17.27f * temperatureC) / (temperatureC + 237.3f));
+    float avp = svp * (humidityAir / 100.0f);
+    vpdKpa = svp - avp;
+    if (vpdKpa < 0.0f) vpdKpa = 0.0f;
+
+    if (vpdKpa > 1.5f) {
+      vpdZone = "HIGH_STRESS";
+      vpdOffsetPct = 5;   // Penguapan tinggi -> naikkan ambang siram +5%
+    } else if (vpdKpa < 0.4f) {
+      vpdZone = "LOW_HUMID";
+      vpdOffsetPct = -3;  // Udara sangat lembap -> tunda siram -3%
+    } else {
+      vpdZone = "IDEAL";
+      vpdOffsetPct = 0;
+    }
+  } else {
+    vpdKpa = 0.0f;
+    vpdZone = "N/A";
+    vpdOffsetPct = 0;
+  }
+
+  effectiveMinSoil  = constrain(threshMinSoil + vpdOffsetPct, 5, 95);
+  effectiveStopSoil = constrain(threshStopSoil + vpdOffsetPct, effectiveMinSoil + HYST_SOIL_PCT, 98);
+
+  // Pelacakan akumulasi jam terang harian (reset otomatis setiap 24 jam)
+  if (lightDayStartMs == 0) {
+    lightDayStartMs  = now;
+    lastLightTrackMs = now;
+  }
+  if (now - lightDayStartMs >= 86400000UL) {
+    lightDayStartMs = now;
+    lightExposureMs = 0;
+  }
+  unsigned long dtMs = now - lastLightTrackMs;
+  lastLightTrackMs = now;
+  if (dtMs <= 10000UL && (lightPercent >= threshMinLight || growLightState)) {
+    lightExposureMs += dtMs;
+  }
+  float lightHrs = lightExposureMs / 3600000.0f;
+  lightRestActive = (lightHrs >= threshMaxLightHrs);
+}
+
 // Evaluasi logika + eksekusi GPIO instan; OLED ditandai dirty untuk update non-blocking
 void evaluateSystemLogic() {
-  if (soilMoisture < threshMinSoil) {
+  updateAgronomyMetrics(millis());
+
+  if (soilMoisture < effectiveMinSoil) {
     drySoilLatched = true;
-  } else if (soilMoisture >= threshMinSoil + HYST_SOIL_PCT) {
+  } else if (soilMoisture >= effectiveStopSoil) {
     drySoilLatched = false;
   }
 
-  if (lightPercent < threshMinLight) {
+  if (lightRestActive) {
+    lowLightLatched = false;
+  } else if (lightPercent < threshMinLight) {
     lowLightLatched = true;
   } else if (lightPercent >= threshMinLight + HYST_LIGHT_PCT) {
     lowLightLatched = false;
@@ -632,10 +745,11 @@ void evaluateSystemLogic() {
   }
 
   bool severeTemp = dhtValid && (temperatureC >= (threshMaxTemp + 2.0f));
+  bool highVpdStress = dhtValid && (vpdKpa > 1.5f);
 
   // FR-02: Kendali Otomatis (AUTO)
   if (isAutoMode) {
-    growLightState = lowLightLatched;
+    growLightState = lowLightLatched && !lightRestActive;
     fanState       = highTempLatched; // Indikator Suhu Tinggi (LED4 Biru)
     pumpState      = (drySoilLatched && !lowTankAlert);
     buzzerState    = (drySoilLatched && lowTankAlert) || lowTankAlert || severeTemp || (highTempLatched && drySoilLatched);
@@ -652,14 +766,18 @@ void evaluateSystemLogic() {
   } else if (!isAutoMode) {
     pumpReason = pumpState ? "ON: MODE MANUAL (tidak stop otomatis!)" : "OFF: MODE MANUAL";
   } else if (drySoilLatched) {
-    pumpReason = (soilMoisture < threshMinSoil)
-                   ? "ON: AUTO tanah < minSoil"
-                   : "ON: AUTO dalam deadband hysteresis (< minSoil+3%)";
+    if (highVpdStress && soilMoisture >= threshMinSoil && soilMoisture < effectiveMinSoil) {
+      pumpReason = "ON: AUTO adaptif VPD tinggi (ambang +5%)";
+    } else if (soilMoisture < effectiveMinSoil) {
+      pumpReason = "ON: AUTO tanah < effectiveMinSoil";
+    } else {
+      pumpReason = "ON: AUTO menuju target stopSoil (histeresis)";
+    }
   } else {
-    pumpReason = "OFF: AUTO tanah sudah cukup lembap (>= minSoil+3%)";
+    pumpReason = "OFF: AUTO tanah sudah cukup lembap (>= stopSoil)";
   }
 
-  // FR-04: Penentuan Status Kondisi Sistem (PRD v2.0)
+  // FR-04: Penentuan Status Kondisi Sistem (PRD v2.0 + Opsi 1 VPD Adaptif)
   if (drySoilLatched && lowTankAlert) {
     alertLevel   = "CRITICAL";
     systemStatus = "KRITIS - Tanah Kering & Air Habis";
@@ -669,12 +787,18 @@ void evaluateSystemLogic() {
   } else if (severeTemp || (highTempLatched && drySoilLatched)) {
     alertLevel   = "CRITICAL";
     systemStatus = "KRITIS - Suhu Panas & Tanah Kering";
+  } else if (drySoilLatched && highVpdStress) {
+    alertLevel   = "ACTIVE";
+    systemStatus = "MENYIRAM (ADAPTIF VPD) - Stres Transpirasi";
   } else if (drySoilLatched && lowLightLatched) {
     alertLevel   = "ACTIVE";
     systemStatus = "MENYIRAM & GROW LIGHT AKTIF";
   } else if (drySoilLatched) {
     alertLevel   = "ACTIVE";
     systemStatus = "MENYIRAM - Tanah Kering";
+  } else if (highVpdStress) {
+    alertLevel   = "ACTIVE";
+    systemStatus = "STRES TRANSPIRASI - Ambang Siram +5%";
   } else if (highTempLatched) {
     alertLevel   = "ACTIVE";
     systemStatus = "SUHU TINGGI - Peringatan Aktif";
@@ -808,13 +932,16 @@ void sendStatusJson() {
   char tempStr[12];
   char humStr[12];
   char tankStr[8];
+  char vpdStr[12];
 
   if (dhtValid) {
     snprintf(tempStr, sizeof(tempStr), "%.1f", temperatureC);
     snprintf(humStr, sizeof(humStr), "%.1f", humidityAir);
+    snprintf(vpdStr, sizeof(vpdStr), "%.2f", vpdKpa);
   } else {
     strcpy(tempStr, "null");
     strcpy(humStr, "null");
+    strcpy(vpdStr, "null");
   }
 
   if (tankValid) {
@@ -823,7 +950,9 @@ void sendStatusJson() {
     strcpy(tankStr, "null");
   }
 
-  char jsonBuf[896];
+  float lightHours = lightExposureMs / 3600000.0f;
+
+  char jsonBuf[1280];
   snprintf(
     jsonBuf, sizeof(jsonBuf),
     "{\"project\":\"Sistem Penyiraman Tanaman Otomatis & Mini Greenhouse\","
@@ -861,7 +990,20 @@ void sendStatusJson() {
     "\"thresholds\":{"
       "\"maxTemp\":%.1f,"
       "\"minSoil\":%d,"
-      "\"minLight\":%d"
+      "\"stopSoil\":%d,"
+      "\"minLight\":%d,"
+      "\"maxLightHours\":%.1f"
+    "},"
+    "\"agronomy\":{"
+      "\"profile\":\"%s\","
+      "\"vpd\":%s,"
+      "\"vpdZone\":\"%s\","
+      "\"vpdOffset\":%d,"
+      "\"effectiveMinSoil\":%d,"
+      "\"effectiveStopSoil\":%d,"
+      "\"lightHours\":%.2f,"
+      "\"maxLightHours\":%.1f,"
+      "\"lightRestActive\":%s"
     "}}",
     cachedActiveIp,
     cachedApIp,
@@ -890,7 +1032,18 @@ void sendStatusJson() {
     buzzerState ? "true" : "false",
     threshMaxTemp,
     threshMinSoil,
-    threshMinLight
+    threshStopSoil,
+    threshMinLight,
+    threshMaxLightHrs,
+    plantProfile,
+    vpdStr,
+    vpdZone,
+    vpdOffsetPct,
+    effectiveMinSoil,
+    effectiveStopSoil,
+    lightHours,
+    threshMaxLightHrs,
+    lightRestActive ? "true" : "false"
   );
 
   sendCorsHeaders();
@@ -943,18 +1096,22 @@ bool extractSubObject(const String& body, const char* key, String& outSub) {
 void syncToCloudIfEnabled() {
   if (!cachedStaConnected || strlen(CLOUD_BASE_URL) == 0) return;
 
-  char tempStr[12], humStr[12], tankStr[8];
+  char tempStr[12], humStr[12], tankStr[8], vpdStr[12];
   if (dhtValid) {
     snprintf(tempStr, sizeof(tempStr), "%.1f", temperatureC);
     snprintf(humStr, sizeof(humStr), "%.1f", humidityAir);
+    snprintf(vpdStr, sizeof(vpdStr), "%.2f", vpdKpa);
   } else {
     strcpy(tempStr, "null");
     strcpy(humStr, "null");
+    strcpy(vpdStr, "null");
   }
   if (tankValid) snprintf(tankStr, sizeof(tankStr), "%d", tankLevel);
   else strcpy(tankStr, "null");
 
-  char payload[920];
+  float lightHours = lightExposureMs / 3600000.0f;
+
+  char payload[1280];
   snprintf(
     payload, sizeof(payload),
     "{\"ip\":\"%s\",\"apIp\":\"%s\",\"apSsid\":\"%s\",\"oledActive\":%s,"
@@ -965,7 +1122,9 @@ void syncToCloudIfEnabled() {
     "\"sensors\":{\"temperature\":%s,\"humidity\":%s,\"light\":%d,\"soil\":%d,"
       "\"tankLevel\":%s,\"lowTankAlert\":%s,\"rawLdr\":%d,\"rawSoil\":%d},"
     "\"actuators\":{\"pump\":%s,\"fan\":%s,\"growLight\":%s,\"buzzer\":%s},"
-    "\"thresholds\":{\"maxTemp\":%.1f,\"minSoil\":%d,\"minLight\":%d}}",
+    "\"thresholds\":{\"maxTemp\":%.1f,\"minSoil\":%d,\"stopSoil\":%d,\"minLight\":%d,\"maxLightHours\":%.1f},"
+    "\"agronomy\":{\"profile\":\"%s\",\"vpd\":%s,\"vpdZone\":\"%s\",\"vpdOffset\":%d,"
+      "\"effectiveMinSoil\":%d,\"effectiveStopSoil\":%d,\"lightHours\":%.2f,\"maxLightHours\":%.1f,\"lightRestActive\":%s}}",
     cachedActiveIp, cachedApIp, AP_SSID, oledConnected ? "true" : "false",
     cachedRssi, millis() / 1000UL, (unsigned int)ESP.getFreeHeap(),
     isAutoMode ? "AUTO" : "MANUAL", alertLevel, systemStatus,
@@ -975,7 +1134,10 @@ void syncToCloudIfEnabled() {
     lowTankAlert ? "true" : "false", rawLdrAdc, rawSoilAdc,
     pumpState ? "true" : "false", fanState ? "true" : "false",
     growLightState ? "true" : "false", buzzerState ? "true" : "false",
-    threshMaxTemp, threshMinSoil, threshMinLight
+    threshMaxTemp, threshMinSoil, threshStopSoil, threshMinLight, threshMaxLightHrs,
+    plantProfile, vpdStr, vpdZone, vpdOffsetPct,
+    effectiveMinSoil, effectiveStopSoil, lightHours, threshMaxLightHrs,
+    lightRestActive ? "true" : "false"
   );
 
   WiFiClientSecure client;
@@ -1016,17 +1178,42 @@ void syncToCloudIfEnabled() {
       if (extractJsonObjectField(sub, "seq", val)) seq = strtoul(val.c_str(), nullptr, 10);
       if (seq > lastAckThreshSeq) {
         lastAckThreshSeq = seq;
-        if (extractJsonObjectField(sub, "maxTemp", val)) {
-          float p = val.toFloat();
-          if (p >= 15.0f && p <= 50.0f) threshMaxTemp = p;
+        bool hasPreset = false;
+        if (extractJsonObjectField(sub, "profile", val)) {
+          val.toUpperCase();
+          if (val == "SELADA" || val == "CABAI" || val == "SUKULEN") {
+            applyPlantProfilePreset(val.c_str());
+            hasPreset = true;
+          } else if (val == "CUSTOM") {
+            strcpy(plantProfile, "CUSTOM");
+          }
         }
-        if (extractJsonObjectField(sub, "minSoil", val)) {
-          int p = val.toInt();
-          if (p >= 5 && p <= 95) threshMinSoil = p;
+        if (!hasPreset) {
+          if (extractJsonObjectField(sub, "maxTemp", val)) {
+            float p = val.toFloat();
+            if (p >= 15.0f && p <= 50.0f) threshMaxTemp = p;
+          }
+          if (extractJsonObjectField(sub, "minSoil", val)) {
+            int p = val.toInt();
+            if (p >= 5 && p <= 95) threshMinSoil = p;
+          }
+          if (extractJsonObjectField(sub, "stopSoil", val)) {
+            int p = val.toInt();
+            if (p >= 10 && p <= 98) threshStopSoil = p;
+          } else {
+            threshStopSoil = constrain(threshMinSoil + 15, threshMinSoil + HYST_SOIL_PCT, 98);
+          }
+          if (extractJsonObjectField(sub, "minLight", val)) {
+            int p = val.toInt();
+            if (p >= 5 && p <= 95) threshMinLight = p;
+          }
+          if (extractJsonObjectField(sub, "maxLightHours", val)) {
+            float p = val.toFloat();
+            if (p >= 4.0f && p <= 20.0f) threshMaxLightHrs = p;
+          }
         }
-        if (extractJsonObjectField(sub, "minLight", val)) {
-          int p = val.toInt();
-          if (p >= 5 && p <= 95) threshMinLight = p;
+        if (threshStopSoil < threshMinSoil + HYST_SOIL_PCT) {
+          threshStopSoil = constrain(threshMinSoil + HYST_SOIL_PCT, 10, 98);
         }
         saveThresholdsToNvs();
         needEval = true;
@@ -1077,13 +1264,15 @@ void handleApiDebug() {
   if (tankValid) snprintf(tankBuf, sizeof(tankBuf), "%d%%", tankLevel);
   else strcpy(tankBuf, "N/A");
 
-  char dbg[640];
+  char dbg[768];
   snprintf(
     dbg, sizeof(dbg),
-    "=== LIVE DEBUG POMPA & SENSOR ESP32 ===\n"
-    "Mode            : %s\n"
+    "=== LIVE DEBUG POMPA, VPD & SENSOR ESP32 ===\n"
+    "Mode            : %s | Profil: %s\n"
     "Soil Moisture   : %d%% (Raw ADC GPIO %d = %d)\n"
-    "Threshold NVS   : minSoil=%d%% (Stop otomatis >= %d%%)\n"
+    "VPD (Tetens)    : %.2f kPa (%s | Offset %+d%%)\n"
+    "Threshold NVS   : minSoil=%d%% stop=%d%% | Efektif: <%d%% -> >=%d%%\n"
+    "Fase Cahaya     : %.2f / %.1f jam (Rest=%s)\n"
     "drySoilLatched  : %s\n"
     "Tank Level      : %s (lowTankAlert=%s)\n"
     "pumpState       : %s | Reason: %s\n"
@@ -1091,9 +1280,11 @@ void handleApiDebug() {
     "Tombol Fisik    : BTN1(33)=%d BTN2(25)=%d BTN3(14)=%d BTN4(12)=%d (ACTIVE_LOW=%d)\n"
     "Kalibrasi Probe : DRY=%d WET=%d INVERTED=%d\n"
     "Free Heap       : %u B | Uptime: %lu s\n",
-    isAutoMode ? "AUTO" : "MANUAL",
+    isAutoMode ? "AUTO" : "MANUAL", plantProfile,
     soilMoisture, PIN_POT_SOIL, rawSoilAdc,
-    threshMinSoil, threshMinSoil + HYST_SOIL_PCT,
+    vpdKpa, vpdZone, vpdOffsetPct,
+    threshMinSoil, threshStopSoil, effectiveMinSoil, effectiveStopSoil,
+    lightExposureMs / 3600000.0f, threshMaxLightHrs, lightRestActive ? "YA" : "TIDAK",
     drySoilLatched ? "TRUE (KERING)" : "FALSE (LEMBAP)",
     tankBuf,
     lowTankAlert ? "TRUE" : "FALSE",
@@ -1142,18 +1333,49 @@ void handleApiControl() {
 
 void handleApiThreshold() {
   String val;
+  bool appliedPreset = false;
 
-  if (extractParamValue("maxTemp", val)) {
-    float parsed = val.toFloat();
-    if (parsed >= 15.0f && parsed <= 50.0f) threshMaxTemp = parsed;
+  if (extractParamValue("profile", val)) {
+    val.toUpperCase();
+    if (val == "SELADA" || val == "CABAI" || val == "SUKULEN") {
+      applyPlantProfilePreset(val.c_str());
+      appliedPreset = true;
+    } else if (val == "CUSTOM") {
+      strcpy(plantProfile, "CUSTOM");
+    }
   }
-  if (extractParamValue("minSoil", val)) {
-    int parsed = val.toInt();
-    if (parsed >= 5 && parsed <= 95) threshMinSoil = parsed;
+
+  if (!appliedPreset) {
+    bool manualEdit = false;
+    if (extractParamValue("maxTemp", val)) {
+      float parsed = val.toFloat();
+      if (parsed >= 15.0f && parsed <= 50.0f) { threshMaxTemp = parsed; manualEdit = true; }
+    }
+    if (extractParamValue("minSoil", val)) {
+      int parsed = val.toInt();
+      if (parsed >= 5 && parsed <= 95) { threshMinSoil = parsed; manualEdit = true; }
+    }
+    if (extractParamValue("stopSoil", val)) {
+      int parsed = val.toInt();
+      if (parsed >= 10 && parsed <= 98) { threshStopSoil = parsed; manualEdit = true; }
+    } else if (manualEdit) {
+      threshStopSoil = constrain(threshMinSoil + 15, threshMinSoil + HYST_SOIL_PCT, 98);
+    }
+    if (extractParamValue("minLight", val)) {
+      int parsed = val.toInt();
+      if (parsed >= 5 && parsed <= 95) { threshMinLight = parsed; manualEdit = true; }
+    }
+    if (extractParamValue("maxLightHours", val)) {
+      float parsed = val.toFloat();
+      if (parsed >= 4.0f && parsed <= 20.0f) { threshMaxLightHrs = parsed; manualEdit = true; }
+    }
+    if (manualEdit) {
+      strcpy(plantProfile, "CUSTOM");
+    }
   }
-  if (extractParamValue("minLight", val)) {
-    int parsed = val.toInt();
-    if (parsed >= 5 && parsed <= 95) threshMinLight = parsed;
+
+  if (threshStopSoil < threshMinSoil + HYST_SOIL_PCT) {
+    threshStopSoil = constrain(threshMinSoil + HYST_SOIL_PCT, 10, 98);
   }
 
   saveThresholdsToNvs();
@@ -1415,24 +1637,21 @@ void loop() {
     }
 
     Serial.printf(
-      "[SENSOR] Tanah(G%d):%d%% (Raw:%d | Min:%d%% | Stop>=%d%% | Latch:%d) | Air:%s | Suhu:%s | RH:%s | Cahaya:%d%% | Pump:%s (%s) | Mode:%s | BTN:%d%d%d%d\n",
+      "[SENSOR] Prof:%s | Tanah(G%d):%d%% (Eff:%d-%d%%) | Air:%s | Suhu:%s | RH:%s | VPD:%.2fkPa(%s) | Cahaya:%d%% (%.2fh) | Pump:%s | Mode:%s\n",
+      plantProfile,
       PIN_POT_SOIL,
       soilMoisture,
-      rawSoilAdc,
-      threshMinSoil,
-      threshMinSoil + HYST_SOIL_PCT,
-      drySoilLatched ? 1 : 0,
+      effectiveMinSoil,
+      effectiveStopSoil,
       tankBuf,
       tempBuf,
       humBuf,
+      vpdKpa,
+      vpdZone,
       lightPercent,
+      lightExposureMs / 3600000.0f,
       pumpState ? "ON" : "OFF",
-      pumpReason,
-      isAutoMode ? "AUTO" : "MANUAL",
-      digitalRead(PIN_BTN1_MODE),
-      digitalRead(PIN_BTN2_GROW),
-      digitalRead(PIN_BTN3_PUMP),
-      digitalRead(PIN_BTN4_TEMP)
+      isAutoMode ? "AUTO" : "MANUAL"
     );
   }
 }

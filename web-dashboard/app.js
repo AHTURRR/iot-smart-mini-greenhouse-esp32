@@ -60,8 +60,21 @@
     },
     thresholds: {
       minSoil: 40,
+      stopSoil: 60,
       maxTemp: 31.0,
       minLight: 35,
+      maxLightHours: 12.0,
+    },
+    agronomy: {
+      profile: "CABAI",
+      vpd: null,
+      vpdZone: "N/A",
+      vpdOffset: 0,
+      effectiveMinSoil: 40,
+      effectiveStopSoil: 60,
+      lightHours: 0,
+      maxLightHours: 12.0,
+      lightRestActive: false,
     },
     history: [],
     csvLogs: [],
@@ -120,6 +133,16 @@
     noteTemp: document.getElementById("noteTemp"),
     noteLight: document.getElementById("noteLight"),
     soilSourceTag: document.getElementById("soilSourceTag"),
+
+    valProfileBadge: document.getElementById("valProfileBadge"),
+    noteProfile: document.getElementById("noteProfile"),
+    valVpd: document.getElementById("valVpd"),
+    vpdZoneBadge: document.getElementById("vpdZoneBadge"),
+    noteVpd: document.getElementById("noteVpd"),
+    valLightPhase: document.getElementById("valLightPhase"),
+    lightPhaseBadge: document.getElementById("lightPhaseBadge"),
+    noteLightPhase: document.getElementById("noteLightPhase"),
+    profileButtons: Array.from(document.querySelectorAll(".profile-btn")),
 
     oledStatusTag: document.getElementById("oledStatusTag"),
     oledScreenPreview: document.getElementById("oledScreenPreview"),
@@ -262,7 +285,44 @@
     if (data.thresholds && !isEditingThreshold) {
       state.thresholds.maxTemp = parseOptionalNumber(data.thresholds.maxTemp) ?? 31.0;
       state.thresholds.minSoil = parseOptionalNumber(data.thresholds.minSoil) ?? 40;
+      state.thresholds.stopSoil =
+        parseOptionalNumber(data.thresholds.stopSoil) ?? Math.min(98, state.thresholds.minSoil + 15);
       state.thresholds.minLight = parseOptionalNumber(data.thresholds.minLight) ?? 35;
+      state.thresholds.maxLightHours = parseOptionalNumber(data.thresholds.maxLightHours) ?? 12.0;
+    }
+
+    if (data.agronomy && typeof data.agronomy === "object") {
+      state.agronomy.profile = String(data.agronomy.profile || "CABAI").toUpperCase();
+      state.agronomy.vpd = parseOptionalNumber(data.agronomy.vpd);
+      state.agronomy.vpdZone = data.agronomy.vpdZone || "N/A";
+      state.agronomy.vpdOffset = parseOptionalNumber(data.agronomy.vpdOffset) ?? 0;
+      state.agronomy.effectiveMinSoil =
+        parseOptionalNumber(data.agronomy.effectiveMinSoil) ?? state.thresholds.minSoil;
+      state.agronomy.effectiveStopSoil =
+        parseOptionalNumber(data.agronomy.effectiveStopSoil) ?? state.thresholds.stopSoil;
+      state.agronomy.lightHours = parseOptionalNumber(data.agronomy.lightHours) ?? 0;
+      state.agronomy.maxLightHours =
+        parseOptionalNumber(data.agronomy.maxLightHours) ?? state.thresholds.maxLightHours;
+      state.agronomy.lightRestActive = Boolean(data.agronomy.lightRestActive);
+    } else if (state.sensors.temperature !== null && state.sensors.humidity !== null) {
+      // Fallback kalkulasi Tetens di browser jika ESP32 belum di-flash ulang
+      const t = state.sensors.temperature;
+      const rh = state.sensors.humidity;
+      const svp = 0.6108 * Math.exp((17.27 * t) / (t + 237.3));
+      const vpd = Math.max(0, svp * (1 - rh / 100));
+      const offset = vpd > 1.5 ? 5 : vpd < 0.4 ? -3 : 0;
+      state.agronomy.vpd = Number(vpd.toFixed(2));
+      state.agronomy.vpdZone = vpd > 1.5 ? "HIGH_STRESS" : vpd < 0.4 ? "LOW_HUMID" : "IDEAL";
+      state.agronomy.vpdOffset = offset;
+      state.agronomy.effectiveMinSoil = Math.max(5, Math.min(95, state.thresholds.minSoil + offset));
+      state.agronomy.effectiveStopSoil = Math.max(
+        state.agronomy.effectiveMinSoil + 3,
+        Math.min(98, state.thresholds.stopSoil + offset)
+      );
+    } else {
+      state.agronomy.vpd = null;
+      state.agronomy.vpdZone = "N/A";
+      state.agronomy.vpdOffset = 0;
     }
 
     if (wasDisconnected) {
@@ -335,10 +395,14 @@
         cache: "no-store",
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      pushEventLog(
-        `Threshold NVS diperbarui: Tanah < ${params.minSoil}%, Suhu > ${params.maxTemp} C, Cahaya < ${params.minLight}%`,
-        "NORMAL"
-      );
+      if (params.profile) {
+        pushEventLog(`Profil tanaman diubah ke ${params.profile} (tersimpan di NVS).`, "NORMAL");
+      } else {
+        pushEventLog(
+          `Threshold NVS diperbarui: Tanah < ${params.minSoil}%, Suhu > ${params.maxTemp} C, Cahaya < ${params.minLight}%`,
+          "NORMAL"
+        );
+      }
       const data = await response.json();
       applyStatusPayload(data);
     } catch (_err) {
@@ -366,11 +430,15 @@
     state.csvLogs.push({
       time: timeStr,
       mode: state.mode,
+      profile: state.agronomy.profile,
       soil: state.sensors.soil,
+      effMinSoil: state.agronomy.effectiveMinSoil,
       tankLevel: state.sensors.tankLevel,
       temperature: state.sensors.temperature,
       humidity: state.sensors.humidity,
+      vpd: state.agronomy.vpd,
       light: state.sensors.light,
+      lightHours: state.agronomy.lightHours,
       pump: state.actuators.pump ? "ON" : "OFF",
       growLight: state.actuators.growLight ? "ON" : "OFF",
       tempIndicator: state.actuators.fan ? "ON" : "OFF",
@@ -388,11 +456,15 @@
     const header = [
       "Waktu",
       "Mode",
+      "Profil Tanaman",
       "Kelembapan Tanah (%)",
+      "Ambang Efektif VPD (%)",
       "Level Air Wadah (%)",
       "Suhu Udara (C)",
       "Kelembapan Udara (%RH)",
+      "VPD (kPa)",
       "Intensitas Cahaya (%)",
+      "Jam Terang Harian",
       "Pompa (Relay 19)",
       "Grow Light (LED2)",
       "Indikator Suhu (LED4)",
@@ -407,11 +479,15 @@
       [
         r.time,
         r.mode,
+        r.profile || "CABAI",
         fmt(r.soil, 0),
+        fmt(r.effMinSoil, 0),
         fmt(r.tankLevel, 0),
         fmt(r.temperature, 1),
         fmt(r.humidity, 1),
+        fmt(r.vpd, 2),
         fmt(r.light, 0),
+        fmt(r.lightHours, 2),
         r.pump,
         r.growLight,
         r.tempIndicator,
@@ -791,14 +867,75 @@
     el.barHum.style.width = showHum ? `${Math.max(0, Math.min(100, s.humidity))}%` : "0%";
     el.barLight.style.width = showLight ? `${Math.max(0, Math.min(100, s.light))}%` : "0%";
 
-    el.markSoil.style.left = `${Math.max(0, Math.min(100, state.thresholds.minSoil))}%`;
+    const ag = state.agronomy;
+    const effMin = ag.effectiveMinSoil ?? state.thresholds.minSoil;
+    const effStop = ag.effectiveStopSoil ?? state.thresholds.stopSoil;
+
+    el.markSoil.style.left = `${Math.max(0, Math.min(100, effMin))}%`;
     el.markTank.style.left = "15%";
     el.markTemp.style.left = `${Math.max(0, Math.min(100, (state.thresholds.maxTemp / 50) * 100))}%`;
     el.markLight.style.left = `${Math.max(0, Math.min(100, state.thresholds.minLight))}%`;
 
-    el.noteSoil.textContent = `Batas penyiraman: < ${state.thresholds.minSoil}%`;
+    el.noteSoil.textContent =
+      ag.vpdOffset !== 0
+        ? `Ambang adaptif VPD: < ${effMin}% (${ag.vpdOffset > 0 ? "+" : ""}${ag.vpdOffset}%) -> stop >= ${effStop}%`
+        : `Batas siram: < ${effMin}% -> stop >= ${effStop}%`;
     el.noteTemp.innerHTML = `Batas suhu tinggi: &gt; ${state.thresholds.maxTemp.toFixed(1)} &deg;C`;
-    el.noteLight.textContent = `Batas grow light: < ${state.thresholds.minLight}%`;
+    el.noteLight.textContent = ag.lightRestActive
+      ? "Fase gelap istirahat aktif (kuota terang terpenuhi)"
+      : `Batas grow light: < ${state.thresholds.minLight}%`;
+
+    // 3B) Agronomy Decision Engine Strip (Opsi 1)
+    if (el.valProfileBadge) {
+      el.valProfileBadge.textContent = isLive ? ag.profile : "--";
+      el.valProfileBadge.className = `inline-state mono ${isLive ? "ok" : ""}`;
+    }
+    if (el.noteProfile) {
+      el.noteProfile.textContent = isLive
+        ? `Target tanah: mulai < ${effMin}% -> stop >= ${effStop}%`
+        : "Menunggu profil tanaman dari NVS ESP32...";
+    }
+    if (el.valVpd && el.vpdZoneBadge && el.noteVpd) {
+      const showVpd = isLive && ag.vpd !== null;
+      el.valVpd.textContent = showVpd ? ag.vpd.toFixed(2) : "--";
+      if (!showVpd) {
+        el.vpdZoneBadge.textContent = isLive ? "DHT N/A" : "TIDAK ADA DATA";
+        el.vpdZoneBadge.className = "inline-state mono";
+        el.noteVpd.textContent = "Ambang adaptif: 0%";
+      } else if (ag.vpdZone === "HIGH_STRESS") {
+        el.vpdZoneBadge.textContent = "STRES TRANSPIRASI";
+        el.vpdZoneBadge.className = "inline-state mono warn";
+        el.noteVpd.textContent = "Penguapan tinggi -> ambang siram +5%";
+      } else if (ag.vpdZone === "LOW_HUMID") {
+        el.vpdZoneBadge.textContent = "UDARA LEMBAP";
+        el.vpdZoneBadge.className = "inline-state mono";
+        el.noteVpd.textContent = "Penguapan lambat -> tunda siram -3%";
+      } else {
+        el.vpdZoneBadge.textContent = "ZONA IDEAL";
+        el.vpdZoneBadge.className = "inline-state mono ok";
+        el.noteVpd.textContent = "Rentang ideal 0.4 - 1.5 kPa (0%)";
+      }
+    }
+    if (el.valLightPhase && el.lightPhaseBadge && el.noteLightPhase) {
+      el.valLightPhase.textContent = isLive
+        ? `${ag.lightHours.toFixed(2)} / ${ag.maxLightHours.toFixed(1)} jam`
+        : "--";
+      el.lightPhaseBadge.textContent = !isLive
+        ? "OFFLINE"
+        : ag.lightRestActive
+        ? "FASE ISTIRAHAT"
+        : "FASE TERANG";
+      el.lightPhaseBadge.className = `inline-state mono ${!isLive ? "" : ag.lightRestActive ? "warn" : "ok"}`;
+      el.noteLightPhase.textContent = ag.lightRestActive
+        ? "Grow Light dimatikan otomatis agar tanaman istirahat"
+        : "Akumulasi cahaya alami + Grow Light (reset 24j)";
+    }
+    if (el.profileButtons && el.profileButtons.length) {
+      el.profileButtons.forEach((btn) => {
+        btn.disabled = !isLive;
+        btn.classList.toggle("active", isLive && btn.dataset.profile === ag.profile);
+      });
+    }
 
     if (state.soilPin === 34) {
       el.soilSourceTag.textContent = "PROBE / GPIO 34";
@@ -953,6 +1090,18 @@
       isEditingThreshold = false;
     });
   });
+
+  if (el.profileButtons && el.profileButtons.length) {
+    el.profileButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!state.connected || btn.disabled) return;
+        const prof = btn.dataset.profile;
+        if (prof) {
+          sendEspThresholds({ profile: prof });
+        }
+      });
+    });
+  }
 
   el.thresholdForm.addEventListener("submit", (e) => {
     e.preventDefault();
