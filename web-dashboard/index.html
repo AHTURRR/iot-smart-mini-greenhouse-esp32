@@ -69,6 +69,7 @@
           />
         </div>
         <button id="btnConnectEsp" class="btn primary" type="submit">Hubungkan</button>
+        <button id="btnUseMdns" class="btn ghost" type="button" title="Gunakan hostname mDNS lokal (tanpa hafal IP)">greenhouse.local</button>
         <button id="btnUseApIp" class="btn ghost" type="button" title="Gunakan IP Access Point Fallback ESP32 (SSID: SmartGreenhouse-ESP32)">AP 192.168.4.1</button>
       </form>
     </section>
@@ -208,6 +209,58 @@
           </div>
         </div>
       </div>
+
+      <!-- BARIS KEEMPAT: EDGE ML ANALYTICS (OPSI 2: LINEAR REGRESSION + Z-SCORE ANOMALY) -->
+      <div class="ml-strip" aria-label="Edge Machine Learning Analytics">
+        <div class="agro-cell">
+          <div class="agro-head">
+            <span class="agro-label">Prediksi Waktu Kering (Online Linear Regression)</span>
+            <span id="mlTrendBadge" class="inline-state mono">KALIBRASI</span>
+          </div>
+          <div class="agro-val-row">
+            <strong id="valMlTtd" class="agro-val mono">--</strong>
+            <span id="noteMlSlope" class="sensor-note mono">Laju pengeringan: menunggu sampel...</span>
+          </div>
+        </div>
+
+        <div class="agro-cell">
+          <div class="agro-head">
+            <span class="agro-label">Deteksi Anomali Sensor (Z-Score)</span>
+            <span id="mlAnomalyBadge" class="inline-state mono">NORMAL</span>
+          </div>
+          <div class="agro-val-row">
+            <strong id="valMlZscore" class="agro-val mono">--</strong>
+            <span class="sensor-unit mono">&sigma;</span>
+            <span id="noteMlAnomaly" class="sensor-note mono">Memantau lonjakan/drop mendadak (&ge; 3&sigma;)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- BARIS KELIMA: ANALITIK KESEHATAN TANAMAN & STATISTIK AIR (OPSI 3) -->
+      <div class="health-strip" aria-label="Analitik Kesehatan Tanaman dan Konsumsi Air">
+        <div class="agro-cell">
+          <div class="agro-head">
+            <span class="agro-label">Plant Health Score</span>
+            <span id="healthGradeBadge" class="inline-state mono">GRADE --</span>
+          </div>
+          <div class="agro-val-row">
+            <strong id="valHealthScore" class="agro-val mono">--</strong>
+            <span class="sensor-unit mono">/ 100</span>
+            <span id="noteHealthAdvice" class="sensor-note">Menunggu evaluasi 5 sensor...</span>
+          </div>
+        </div>
+
+        <div class="agro-cell">
+          <div class="agro-head">
+            <span class="agro-label">Statistik Irigasi &amp; Cadangan Air</span>
+            <span id="estCyclesBadge" class="inline-state mono">SISA --x SIRAM</span>
+          </div>
+          <div class="agro-val-row">
+            <strong id="valWaterStats" class="agro-val mono">0x &bull; 0 dtk</strong>
+            <span id="noteWaterMl" class="sensor-note mono">Estimasi terpakai: ~0 mL</span>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- MAIN OPERATIONAL WORKSPACE -->
@@ -282,15 +335,19 @@ GET /api/status ...</pre>
           <div class="actuator-row">
             <div class="act-info">
               <div class="act-top">
-                <span class="act-name">Pompa Air Irigasi</span>
+                <span class="act-name">Pompa Air Irigasi (Pulse &amp; Soak)</span>
                 <span class="pin-code">Relay 19 / LED3 / Btn3</span>
               </div>
-              <div id="pumpDescText" class="act-desc">Aktif otomatis saat tanah kering dan air wadah &gt;= 15%.</div>
+              <div id="pumpDescText" class="act-desc">Aktif otomatis bertahap (5d siram / 5d resap) saat tanah kering &amp; air &gt;= 15%.</div>
+              <div id="irrStatusRow" class="irr-meta mono">Closed-Loop: IDLE &bull; Siklus 0/3</div>
             </div>
-            <button id="btnActPump" class="act-toggle" type="button" data-actuator="pump" aria-pressed="false" disabled>
-              <span class="act-led" aria-hidden="true"></span>
-              <span class="act-state mono">--</span>
-            </button>
+            <div class="act-actions">
+              <button id="btnResetIrrFault" class="btn ghost btn-sm" type="button" hidden>Reset Anomali</button>
+              <button id="btnActPump" class="act-toggle" type="button" data-actuator="pump" aria-pressed="false" disabled>
+                <span class="act-led" aria-hidden="true"></span>
+                <span class="act-state mono">--</span>
+              </button>
+            </div>
           </div>
 
           <div class="actuator-row">
@@ -381,6 +438,19 @@ GET /api/status ...</pre>
             </div>
             <button id="btnSaveThreshold" class="btn primary" type="submit" disabled>Simpan</button>
           </form>
+
+          <!-- KALIBRASI ZERO-CODE PROBE TANAH (OPSI 3 - NVS) -->
+          <div class="calib-box">
+            <div class="calib-head">
+              <h3>Kalibrasi Probe Tanah Zero-Code (NVS)</h3>
+              <span id="calibRawReadout" class="pin-code">Raw: -- | Dry: -- | Wet: --</span>
+            </div>
+            <div class="calib-actions">
+              <button id="btnCalibDry" class="btn ghost btn-sm" type="button" disabled>Set Kering (0%)</button>
+              <button id="btnCalibWet" class="btn ghost btn-sm" type="button" disabled>Set Basah (100%)</button>
+              <button id="btnCalibReset" class="btn ghost btn-sm" type="button" disabled>Reset Default</button>
+            </div>
+          </div>
         </div>
       </section>
     </main>

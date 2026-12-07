@@ -51,6 +51,7 @@
       temperature: null,
       humidity: null,
       light: null,
+      rawSoil: null,
     },
     actuators: {
       pump: false,
@@ -76,6 +77,44 @@
       maxLightHours: 12.0,
       lightRestActive: false,
     },
+    ml: {
+      samples: 0,
+      slopePerMin: 0,
+      timeToDryMin: null,
+      trend: "KALIBRASI",
+      zScore: 0,
+      anomaly: false,
+      anomalyReason: "NORMAL",
+    },
+    irrigation: {
+      phase: "IDLE",
+      pulseCount: 0,
+      maxPulses: 3,
+      phaseRemainSec: 0,
+      soilGain: 0,
+      fault: false,
+      faultReason: "NORMAL",
+    },
+    analytics: {
+      healthScore: 0,
+      healthGrade: "--",
+      advice: "Menunggu data ESP32...",
+      wateringCount: 0,
+      pumpSecTotal: 0,
+      waterEstMl: 0,
+      estCyclesLeft: -1,
+      soilAdcDry: 2900,
+      soilAdcWet: 1200,
+    },
+    edge: {
+      mdns: "greenhouse.local",
+      mdnsActive: false,
+      apClients: 0,
+      cloudBackoff: false,
+      offlineReady: true,
+    },
+    lastMlAnomalyLogged: false,
+    lastIrrFaultLogged: false,
     history: [],
     csvLogs: [],
     eventLogs: [],
@@ -99,6 +138,7 @@
 
     espConnectForm: document.getElementById("espConnectForm"),
     espIpInput: document.getElementById("espIpInput"),
+    btnUseMdns: document.getElementById("btnUseMdns"),
     btnUseApIp: document.getElementById("btnUseApIp"),
     btnExportCsv: document.getElementById("btnExportCsv"),
     connChannelLabel: document.getElementById("connChannelLabel"),
@@ -144,6 +184,25 @@
     noteLightPhase: document.getElementById("noteLightPhase"),
     profileButtons: Array.from(document.querySelectorAll(".profile-btn")),
 
+    valMlTtd: document.getElementById("valMlTtd"),
+    mlTrendBadge: document.getElementById("mlTrendBadge"),
+    noteMlSlope: document.getElementById("noteMlSlope"),
+    valMlZscore: document.getElementById("valMlZscore"),
+    mlAnomalyBadge: document.getElementById("mlAnomalyBadge"),
+    noteMlAnomaly: document.getElementById("noteMlAnomaly"),
+
+    valHealthScore: document.getElementById("valHealthScore"),
+    healthGradeBadge: document.getElementById("healthGradeBadge"),
+    noteHealthAdvice: document.getElementById("noteHealthAdvice"),
+    valWaterStats: document.getElementById("valWaterStats"),
+    estCyclesBadge: document.getElementById("estCyclesBadge"),
+    noteWaterMl: document.getElementById("noteWaterMl"),
+
+    calibRawReadout: document.getElementById("calibRawReadout"),
+    btnCalibDry: document.getElementById("btnCalibDry"),
+    btnCalibWet: document.getElementById("btnCalibWet"),
+    btnCalibReset: document.getElementById("btnCalibReset"),
+
     oledStatusTag: document.getElementById("oledStatusTag"),
     oledScreenPreview: document.getElementById("oledScreenPreview"),
     eventLogList: document.getElementById("eventLogList"),
@@ -154,6 +213,8 @@
     modeHint: document.getElementById("modeHint"),
 
     btnActPump: document.getElementById("btnActPump"),
+    btnResetIrrFault: document.getElementById("btnResetIrrFault"),
+    irrStatusRow: document.getElementById("irrStatusRow"),
     btnActGrow: document.getElementById("btnActGrow"),
     btnActFan: document.getElementById("btnActFan"),
     btnActBuzzer: document.getElementById("btnActBuzzer"),
@@ -274,6 +335,7 @@
     state.sensors.temperature = parseOptionalNumber(data.sensors.temperature);
     state.sensors.humidity = parseOptionalNumber(data.sensors.humidity);
     state.sensors.light = parseOptionalNumber(data.sensors.light);
+    state.sensors.rawSoil = parseOptionalNumber(data.sensors.rawSoil);
 
     if (data.actuators) {
       state.actuators.pump = Boolean(data.actuators.pump);
@@ -323,6 +385,104 @@
       state.agronomy.vpd = null;
       state.agronomy.vpdZone = "N/A";
       state.agronomy.vpdOffset = 0;
+    }
+
+    if (data.ml && typeof data.ml === "object") {
+      state.ml.samples = parseOptionalNumber(data.ml.samples) ?? 0;
+      state.ml.slopePerMin = parseOptionalNumber(data.ml.slopePerMin) ?? 0;
+      state.ml.timeToDryMin = parseOptionalNumber(data.ml.timeToDryMin);
+      state.ml.trend = data.ml.trend || "KALIBRASI";
+      state.ml.zScore = parseOptionalNumber(data.ml.zScore) ?? 0;
+      state.ml.anomaly = Boolean(data.ml.anomaly);
+      state.ml.anomalyReason = data.ml.anomalyReason || "NORMAL";
+    } else {
+      // Fallback Online Linear Regression + Z-Score di browser bila ESP32 belum di-flash ulang
+      const validPts = state.history.filter((p) => p.soil !== null);
+      state.ml.samples = validPts.length;
+      if (validPts.length >= 5 && state.sensors.soil !== null) {
+        const vals = validPts.map((p) => p.soil);
+        const prev = vals.slice(0, -1);
+        const mean = prev.reduce((a, b) => a + b, 0) / prev.length;
+        const sd = Math.sqrt(prev.reduce((a, b) => a + (b - mean) ** 2, 0) / prev.length);
+        const delta = state.sensors.soil - mean;
+        const z = delta / Math.max(2, sd);
+        state.ml.zScore = Number(z.toFixed(2));
+        state.ml.anomaly = Math.abs(z) >= 3 && Math.abs(delta) >= 15;
+        state.ml.anomalyReason = state.ml.anomaly
+          ? delta < 0
+            ? "DROP MENDADAK (Cek probe tercabut/longgar)"
+            : "LONJAKAN MENDADAK (Cek kabel/korsleting probe)"
+          : "NORMAL";
+        const n = vals.length;
+        const mx = (n - 1) / 2;
+        const my = vals.reduce((a, b) => a + b, 0) / n;
+        let num = 0;
+        let den = 0;
+        for (let i = 0; i < n; i++) {
+          num += (i - mx) * (vals[i] - my);
+          den += (i - mx) ** 2;
+        }
+        const slopePerMin = (den > 0 ? num / den : 0) * (60000 / POLL_INTERVAL_MS);
+        state.ml.slopePerMin = Number(slopePerMin.toFixed(2));
+        const effMin = state.agronomy.effectiveMinSoil ?? state.thresholds.minSoil;
+        if (state.sensors.soil <= effMin) {
+          state.ml.trend = "SUDAH_KERING";
+          state.ml.timeToDryMin = 0;
+        } else if (slopePerMin < -0.05) {
+          state.ml.trend = "MENGERING";
+          state.ml.timeToDryMin = Math.min(999, Math.max(0.1, (state.sensors.soil - effMin) / -slopePerMin));
+        } else if (slopePerMin > 0.15) {
+          state.ml.trend = "MEMBASAH";
+          state.ml.timeToDryMin = null;
+        } else {
+          state.ml.trend = "STABIL";
+          state.ml.timeToDryMin = null;
+        }
+      }
+    }
+
+    if (state.ml.anomaly && !state.lastMlAnomalyLogged) {
+      pushEventLog(`ANOMALI ML (Z=${state.ml.zScore.toFixed(2)}): ${state.ml.anomalyReason}`, "CRITICAL");
+      state.lastMlAnomalyLogged = true;
+    } else if (!state.ml.anomaly) {
+      state.lastMlAnomalyLogged = false;
+    }
+
+    if (data.irrigation && typeof data.irrigation === "object") {
+      state.irrigation.phase = data.irrigation.phase || "IDLE";
+      state.irrigation.pulseCount = parseOptionalNumber(data.irrigation.pulseCount) ?? 0;
+      state.irrigation.maxPulses = parseOptionalNumber(data.irrigation.maxPulses) ?? 3;
+      state.irrigation.phaseRemainSec = parseOptionalNumber(data.irrigation.phaseRemainSec) ?? 0;
+      state.irrigation.soilGain = parseOptionalNumber(data.irrigation.soilGain) ?? 0;
+      state.irrigation.fault = Boolean(data.irrigation.fault);
+      state.irrigation.faultReason = data.irrigation.faultReason || "NORMAL";
+    }
+
+    if (state.irrigation.fault && !state.lastIrrFaultLogged) {
+      pushEventLog(`FAULT-LOCK IRIGASI: ${state.irrigation.faultReason}`, "CRITICAL");
+      state.lastIrrFaultLogged = true;
+    } else if (!state.irrigation.fault) {
+      state.lastIrrFaultLogged = false;
+    }
+
+    if (data.analytics && typeof data.analytics === "object") {
+      state.analytics.healthScore = parseOptionalNumber(data.analytics.healthScore) ?? 0;
+      state.analytics.healthGrade = data.analytics.healthGrade || "--";
+      state.analytics.advice = data.analytics.advice || "Kondisi terpantau";
+      state.analytics.wateringCount = parseOptionalNumber(data.analytics.wateringCount) ?? 0;
+      state.analytics.pumpSecTotal = parseOptionalNumber(data.analytics.pumpSecTotal) ?? 0;
+      state.analytics.waterEstMl = parseOptionalNumber(data.analytics.waterEstMl) ?? 0;
+      state.analytics.estCyclesLeft = parseOptionalNumber(data.analytics.estCyclesLeft) ?? -1;
+      state.analytics.soilAdcDry = parseOptionalNumber(data.analytics.soilAdcDry) ?? 2900;
+      state.analytics.soilAdcWet = parseOptionalNumber(data.analytics.soilAdcWet) ?? 1200;
+    }
+
+    if (data.edge && typeof data.edge === "object") {
+      state.edge.mdns = data.edge.mdns || "greenhouse.local";
+      state.edge.mdnsActive = Boolean(data.edge.mdnsActive);
+      state.edge.apClients = parseOptionalNumber(data.edge.apClients) ?? 0;
+      state.edge.cloudBackoff = Boolean(data.edge.cloudBackoff);
+      state.edge.offlineReady = data.edge.offlineReady !== false;
     }
 
     if (wasDisconnected) {
@@ -395,7 +555,9 @@
         cache: "no-store",
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      if (params.profile) {
+      if (params.calibSoil) {
+        pushEventLog(`Kalibrasi probe tanah (${params.calibSoil.toUpperCase()}) tersimpan permanen ke NVS.`, "NORMAL");
+      } else if (params.profile) {
         pushEventLog(`Profil tanaman diubah ke ${params.profile} (tersimpan di NVS).`, "NORMAL");
       } else {
         pushEventLog(
@@ -439,6 +601,14 @@
       vpd: state.agronomy.vpd,
       light: state.sensors.light,
       lightHours: state.agronomy.lightHours,
+      mlSlope: state.ml.slopePerMin,
+      mlTtd: state.ml.timeToDryMin,
+      mlZScore: state.ml.zScore,
+      mlAnomaly: state.ml.anomaly ? state.ml.anomalyReason : "NORMAL",
+      healthScore: state.analytics.healthScore,
+      healthGrade: state.analytics.healthGrade,
+      wateringCount: state.analytics.wateringCount,
+      waterEstMl: state.analytics.waterEstMl,
       pump: state.actuators.pump ? "ON" : "OFF",
       growLight: state.actuators.growLight ? "ON" : "OFF",
       tempIndicator: state.actuators.fan ? "ON" : "OFF",
@@ -465,6 +635,14 @@
       "VPD (kPa)",
       "Intensitas Cahaya (%)",
       "Jam Terang Harian",
+      "ML Laju Tanah (%/mnt)",
+      "ML Prediksi Kering (mnt)",
+      "ML Z-Score",
+      "ML Deteksi Anomali",
+      "Plant Health Score",
+      "Grade",
+      "Total Siram",
+      "Estimasi Air (mL)",
       "Pompa (Relay 19)",
       "Grow Light (LED2)",
       "Indikator Suhu (LED4)",
@@ -488,6 +666,14 @@
         fmt(r.vpd, 2),
         fmt(r.light, 0),
         fmt(r.lightHours, 2),
+        fmt(r.mlSlope, 2),
+        fmt(r.mlTtd, 1),
+        fmt(r.mlZScore, 2),
+        escapeCsv(r.mlAnomaly || "NORMAL"),
+        fmt(r.healthScore, 0),
+        r.healthGrade || "--",
+        fmt(r.wateringCount, 0),
+        fmt(r.waterEstMl, 0),
         r.pump,
         r.growLight,
         r.tempIndicator,
@@ -769,18 +955,21 @@
     const suhu = state.sensors.temperature !== null ? state.sensors.temperature.toFixed(1) + "C" : " -- ";
     const rh = state.sensors.humidity !== null ? Math.round(state.sensors.humidity) + "%" : "--";
     const chya = state.sensors.light !== null ? String(Math.round(state.sensors.light)).padStart(3, " ") + "%" : " --";
-    const pmp = state.actuators.pump ? "ON " : "OFF";
+    const vpdTxt = state.agronomy.vpd !== null ? state.agronomy.vpd.toFixed(2) : "--";
+    const irr = state.irrigation;
+    const pmp = irr.fault ? "FLT" : irr.phase === "PULSING" ? "PLS" : irr.phase === "SOAKING" ? "RSP" : state.actuators.pump ? "ON " : "OFF";
     const grw = state.actuators.growLight ? "ON " : "OFF";
+    const t4 = state.actuators.fan ? "ON " : "OFF";
 
     el.oledScreenPreview.textContent = [
-      "GREENHOUSE ESP32 V4",
-      `IP: ${state.espIp}`,
-      `AP:${state.apIp} ${rssiText}`.trim(),
+      `GH V2 [${(state.agronomy.profile || "CABAI").slice(0, 7)}]`,
+      `IP:${state.espIp}`,
+      state.edge.mdnsActive ? state.edge.mdns : `AP:${state.apIp} ${rssiText}`.trim(),
       `Tnh:${tnh} Air:${air}`,
-      `Suhu:${suhu} RH:${rh}`,
-      `Cahaya:${chya}`,
-      `Pmp:${pmp} Grw:${grw}`,
-      `${(state.mode || "AUTO").padEnd(6, " ")} | ${state.alertLevel}`,
+      `${suhu} ${rh} VPD:${vpdTxt}`,
+      `C:${chya} Skor:${String(Math.round(state.analytics.healthScore || 0)).padStart(3, " ")}(${state.analytics.healthGrade})`,
+      `P:${pmp} G:${grw} T4:${t4}`,
+      `${(state.mode || "AUTO").padEnd(6, " ")}|${(state.alertLevel || "NORM").slice(0, 4).padEnd(4, " ")}|AP:${state.edge.apClients}`,
     ].join("\n");
   }
 
@@ -937,6 +1126,96 @@
       });
     }
 
+    // 3C) Edge ML Analytics Strip (Opsi 2: Online Linear Regression + Z-Score)
+    const ml = state.ml;
+    if (el.valMlTtd && el.mlTrendBadge && el.noteMlSlope) {
+      if (!isLive) {
+        el.valMlTtd.textContent = "--";
+        el.mlTrendBadge.textContent = "OFFLINE";
+        el.mlTrendBadge.className = "inline-state mono";
+        el.noteMlSlope.textContent = "Menunggu data sensor ESP32...";
+      } else if (ml.trend === "KALIBRASI") {
+        el.valMlTtd.textContent = `${ml.samples}/5 sampel`;
+        el.mlTrendBadge.textContent = "KALIBRASI";
+        el.mlTrendBadge.className = "inline-state mono";
+        el.noteMlSlope.textContent = "Mengumpulkan jendela awal (~12 detik)...";
+      } else if (ml.trend === "SUDAH_KERING") {
+        el.valMlTtd.textContent = "0 mnt (Siram)";
+        el.mlTrendBadge.textContent = "SUDAH KERING";
+        el.mlTrendBadge.className = "inline-state mono warn";
+        el.noteMlSlope.textContent = `Laju: ${ml.slopePerMin >= 0 ? "+" : ""}${ml.slopePerMin.toFixed(2)}%/mnt`;
+      } else if (ml.trend === "MENGERING" && ml.timeToDryMin !== null) {
+        el.valMlTtd.textContent = `~${ml.timeToDryMin.toFixed(1)} menit`;
+        el.mlTrendBadge.textContent = "MENGERING";
+        el.mlTrendBadge.className = "inline-state mono warn";
+        el.noteMlSlope.textContent = `Laju: ${ml.slopePerMin.toFixed(2)}%/mnt menuju < ${effMin}%`;
+      } else if (ml.trend === "MEMBASAH") {
+        el.valMlTtd.textContent = "Naik (Basah)";
+        el.mlTrendBadge.textContent = "MEMBASAH";
+        el.mlTrendBadge.className = "inline-state mono ok";
+        el.noteMlSlope.textContent = `Laju: +${ml.slopePerMin.toFixed(2)}%/mnt (air meresap)`;
+      } else {
+        el.valMlTtd.textContent = "Stabil";
+        el.mlTrendBadge.textContent = "STABIL";
+        el.mlTrendBadge.className = "inline-state mono ok";
+        el.noteMlSlope.textContent = `Laju: ${ml.slopePerMin >= 0 ? "+" : ""}${ml.slopePerMin.toFixed(2)}%/mnt (tidak mengering)`;
+      }
+    }
+
+    if (el.valMlZscore && el.mlAnomalyBadge && el.noteMlAnomaly) {
+      if (!isLive) {
+        el.valMlZscore.textContent = "--";
+        el.mlAnomalyBadge.textContent = "OFFLINE";
+        el.mlAnomalyBadge.className = "inline-state mono";
+        el.noteMlAnomaly.textContent = "Memantau lonjakan/drop mendadak (>= 3 sigma)";
+      } else {
+        el.valMlZscore.textContent = `${ml.zScore >= 0 ? "+" : ""}${ml.zScore.toFixed(2)}`;
+        el.mlAnomalyBadge.textContent = ml.anomaly ? "ANOMALI PROBE!" : "SENSOR NORMAL";
+        el.mlAnomalyBadge.className = `inline-state mono ${ml.anomaly ? "warn" : "ok"}`;
+        el.noteMlAnomaly.textContent = ml.anomaly
+          ? ml.anomalyReason
+          : "Pembacaan stabil dalam batas < 3 sigma";
+      }
+    }
+
+    // 3D) Plant Health Score, Watering Stats & Zero-Code Calibration (Opsi 3)
+    const an = state.analytics;
+    if (el.valHealthScore && el.healthGradeBadge && el.noteHealthAdvice) {
+      if (!isLive) {
+        el.valHealthScore.textContent = "--";
+        el.healthGradeBadge.textContent = "GRADE --";
+        el.healthGradeBadge.className = "inline-state mono";
+        el.noteHealthAdvice.textContent = "Menunggu evaluasi 5 sensor...";
+      } else {
+        el.valHealthScore.textContent = String(Math.round(an.healthScore));
+        el.healthGradeBadge.textContent = `GRADE ${an.healthGrade}`;
+        el.healthGradeBadge.className = `inline-state mono ${
+          an.healthScore >= 75 ? "ok" : an.healthScore < 50 ? "warn" : ""
+        }`;
+        el.noteHealthAdvice.textContent = an.advice;
+      }
+    }
+    if (el.valWaterStats && el.estCyclesBadge && el.noteWaterMl) {
+      el.valWaterStats.textContent = isLive ? `${an.wateringCount}x • ${an.pumpSecTotal} dtk` : "--";
+      el.noteWaterMl.textContent = isLive ? `Estimasi terpakai: ~${an.waterEstMl} mL` : "Estimasi terpakai: -- mL";
+      if (!isLive || an.estCyclesLeft < 0) {
+        el.estCyclesBadge.textContent = "SISA --x SIRAM";
+        el.estCyclesBadge.className = "inline-state mono";
+      } else {
+        el.estCyclesBadge.textContent = `SISA ~${an.estCyclesLeft}x SIRAM`;
+        el.estCyclesBadge.className = `inline-state mono ${an.estCyclesLeft <= 2 ? "warn" : "ok"}`;
+      }
+    }
+    if (el.calibRawReadout) {
+      const rawTxt = isLive && state.sensors.rawSoil !== null ? state.sensors.rawSoil : "--";
+      el.calibRawReadout.textContent = isLive
+        ? `Raw: ${rawTxt} | Dry: ${an.soilAdcDry} | Wet: ${an.soilAdcWet}`
+        : "Raw: -- | Dry: -- | Wet: --";
+    }
+    if (el.btnCalibDry) el.btnCalibDry.disabled = !isLive;
+    if (el.btnCalibWet) el.btnCalibWet.disabled = !isLive;
+    if (el.btnCalibReset) el.btnCalibReset.disabled = !isLive;
+
     if (state.soilPin === 34) {
       el.soilSourceTag.textContent = "PROBE / GPIO 34";
     } else if (state.soilPin === 35) {
@@ -980,21 +1259,53 @@
         "Mode <strong>MANUAL</strong> aktif: kendali langsung dari Web atau Button1-4. Proteksi pompa kering (&lt; 15%) tetap berlaku.";
     }
 
+    const irr = state.irrigation;
     const pumpBlockedByEmptyTank = isLive && state.sensors.lowTankAlert;
+    const pumpBlockedByFault = isLive && state.mode === "AUTO" && irr.fault;
     el.pumpDescText.textContent = pumpBlockedByEmptyTank
       ? "Proteksi aktif: air wadah < 15%, pompa dipaksa OFF untuk mencegah kerusakan."
-      : "Aktif otomatis saat tanah kering dan air wadah >= 15%.";
+      : irr.fault
+      ? `ANOMALI CLOSED-LOOP: ${irr.faultReason}. Cek selang/probe lalu klik Reset Anomali.`
+      : "Aktif bertahap (5d siram / 5d jeda resap) + verifikasi kenaikan tanah otomatis.";
 
-    updateActuatorButton(el.btnActPump, state.actuators.pump, isLive && !pumpBlockedByEmptyTank);
+    if (el.irrStatusRow) {
+      el.irrStatusRow.classList.toggle("fault", isLive && irr.fault);
+      if (!isLive) {
+        el.irrStatusRow.textContent = "Closed-Loop: OFFLINE";
+      } else if (irr.fault) {
+        el.irrStatusRow.textContent = `FAULT-LOCK (${irr.pulseCount}/${irr.maxPulses} siklus, kenaikan ${irr.soilGain >= 0 ? "+" : ""}${irr.soilGain}%)`;
+      } else if (irr.phase === "PULSING") {
+        el.irrStatusRow.textContent = `PULSE SIRAM (${irr.phaseRemainSec}d) • Siklus ${irr.pulseCount}/${irr.maxPulses} • Gain ${irr.soilGain >= 0 ? "+" : ""}${irr.soilGain}%`;
+      } else if (irr.phase === "SOAKING") {
+        el.irrStatusRow.textContent = `JEDA RESAP (${irr.phaseRemainSec}d) • Siklus ${irr.pulseCount}/${irr.maxPulses} • Gain ${irr.soilGain >= 0 ? "+" : ""}${irr.soilGain}%`;
+      } else {
+        el.irrStatusRow.textContent = "Closed-Loop: IDLE • Siaga verifikasi otomatis";
+      }
+    }
+    if (el.btnResetIrrFault) {
+      el.btnResetIrrFault.hidden = !(isLive && irr.fault);
+    }
+
+    updateActuatorButton(el.btnActPump, state.actuators.pump, isLive && !pumpBlockedByEmptyTank && !pumpBlockedByFault);
     if (pumpBlockedByEmptyTank) {
       el.btnActPump.querySelector(".act-state").textContent = "CUT-OFF";
+    } else if (pumpBlockedByFault) {
+      el.btnActPump.querySelector(".act-state").textContent = "FAULT";
+    } else if (isLive && irr.phase === "SOAKING" && state.mode === "AUTO") {
+      el.btnActPump.querySelector(".act-state").textContent = "RESAP";
     }
     updateActuatorButton(el.btnActGrow, state.actuators.growLight, isLive);
     updateActuatorButton(el.btnActFan, state.actuators.fan, isLive);
     updateActuatorButton(el.btnActBuzzer, state.actuators.buzzer, isLive, true);
 
     el.led4Indicator.className = `act-badge mono ${isLive ? "on" : "off"}`;
-    el.led4Indicator.textContent = isLive ? "ONLINE" : "OFFLINE";
+    el.led4Indicator.textContent = !isLive
+      ? "OFFLINE"
+      : state.edge.cloudBackoff
+      ? "EDGE LOKAL"
+      : state.edge.mdnsActive
+      ? "EDGE + mDNS"
+      : "ONLINE";
 
     // Threshold form
     el.inpMinSoil.disabled = !isLive;
@@ -1054,6 +1365,10 @@
     connectToIp(el.espIpInput.value);
   });
 
+  if (el.btnUseMdns) {
+    el.btnUseMdns.addEventListener("click", () => connectToIp("greenhouse.local"));
+  }
+
   if (el.btnUseApIp) {
     el.btnUseApIp.addEventListener("click", () => connectToIp("192.168.4.1"));
   }
@@ -1071,6 +1386,14 @@
     if (!state.connected) return;
     sendEspControl({ mode: "MANUAL" });
   });
+
+  if (el.btnResetIrrFault) {
+    el.btnResetIrrFault.addEventListener("click", () => {
+      if (!state.connected) return;
+      pushEventLog("Reset anomali irigasi dikirim ke ESP32.", "NORMAL");
+      sendEspControl({ resetFault: "true", mode: "AUTO" });
+    });
+  }
 
   document.querySelectorAll(".act-toggle").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1100,6 +1423,25 @@
           sendEspThresholds({ profile: prof });
         }
       });
+    });
+  }
+
+  if (el.btnCalibDry) {
+    el.btnCalibDry.addEventListener("click", () => {
+      if (!state.connected) return;
+      sendEspThresholds({ calibSoil: "dry" });
+    });
+  }
+  if (el.btnCalibWet) {
+    el.btnCalibWet.addEventListener("click", () => {
+      if (!state.connected) return;
+      sendEspThresholds({ calibSoil: "wet" });
+    });
+  }
+  if (el.btnCalibReset) {
+    el.btnCalibReset.addEventListener("click", () => {
+      if (!state.connected) return;
+      sendEspThresholds({ calibSoil: "reset" });
     });
   }
 

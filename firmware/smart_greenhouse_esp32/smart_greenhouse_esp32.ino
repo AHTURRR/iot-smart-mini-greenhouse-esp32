@@ -32,6 +32,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
+#include <ESPmDNS.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <Wire.h>
@@ -120,11 +121,15 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define LDR_INVERTED            false // Ubah ke true jika nilai LDR terbalik saat ditutup tangan
 #define ENABLE_SERVO            false // PRD v2.0: Servo dinonaktifkan
 
-// Deadband (Hysteresis) mencegah relay/LED berkedip cepat di ambang threshold
-#define HYST_SOIL_PCT           3     // Pompa ON < minSoil, OFF >= minSoil + 3%
+// Deadband (Hysteresis) & Closed-Loop Pulse-Soak Irrigation (Opsi 2 Self-Diagnostic)
+#define HYST_SOIL_PCT           3     // Minimum deadband tanah (%)
 #define HYST_TANK_PCT           3     // Cut-off < 15%, pulih >= 18%
 #define HYST_LIGHT_PCT          3     // Grow light ON < minLight, OFF >= minLight + 3%
 #define HYST_TEMP_C             0.5f  // LED4 ON > maxTemp, OFF <= maxTemp - 0.5 C
+#define PULSE_ON_MS             5000UL // Fase siram aktif per siklus (5 detik)
+#define PULSE_SOAK_MS           5000UL // Fase jeda resap per siklus (5 detik)
+#define MAX_NO_GAIN_PULSES      3      // Maks 3 siklus tanpa kenaikan tanah -> kunci pompa (FAULT)
+#define MIN_SOIL_GAIN_PCT       3      // Kenaikan tanah minimal (%) agar dianggap air meresap
 
 // Toleransi kegagalan baca sesaat (interferensi Wi-Fi / riak air)
 #define MAX_DHT_FAIL_STREAK     3
@@ -136,6 +141,7 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 // Jadwal Dual-Rate Non-Blocking (ms)
 #define FAST_SENSOR_INTERVAL_MS 250UL   // Tanah, LDR, HC-SR04 & aktuator -> respons < 0.25 detik!
 #define DHT_INTERVAL_MS         2000UL  // Batas fisik minimum sensor DHT11 (0.5 Hz)
+#define ML_SAMPLE_INTERVAL_MS   3000UL  // Sampel Edge ML (Regresi Linear & Z-Score) tiap 3 detik
 #define OLED_MIN_INTERVAL_MS    250UL   // Batas refresh I2C OLED agar CPU tetap longgar
 #define WIFI_META_INTERVAL_MS   1000UL  // Cache status STA/IP/RSSI tiap 1 detik
 #define SERIAL_LOG_INTERVAL_MS  2000UL  // Cetak diagnostik Serial tiap 2 detik
@@ -180,6 +186,21 @@ bool drySoilLatched  = false;
 bool lowLightLatched = false;
 bool highTempLatched = false;
 
+// Opsi 2: Closed-Loop Irrigation (Pulse & Soak) + Self-Diagnostic Fault Detection
+enum IrrigationPhase : uint8_t {
+  IRR_IDLE = 0,
+  IRR_PULSING = 1,
+  IRR_SOAKING = 2,
+  IRR_FAULT = 3
+};
+IrrigationPhase irrPhase           = IRR_IDLE;
+unsigned long   irrPhaseStartMs    = 0;
+uint8_t         irrPulseCount      = 0;
+int             irrSessionStartSoil = 0;
+int             irrSoilGain        = 0;
+bool            irrFaultLatched    = false;
+const char*     irrFaultReason     = "NORMAL";
+
 // Alasan status pompa terkini (untuk debugging langsung di Serial & /api/debug)
 const char* pumpReason = "OFF: inisialisasi";
 
@@ -191,6 +212,17 @@ int   threshStopSoil     = 60;      // % (berhenti siram - histeresis agronomi)
 int   threshMinLight     = 35;      // %
 float threshMaxLightHrs  = 12.0f;   // jam terang maks / 24 jam sebelum fase gelap istirahat
 
+// Opsi 3: Kalibrasi Zero-Code Probe Tanah (tersimpan permanen di NVS) & Analitik Kesehatan
+int           soilAdcDry         = SOIL_ADC_DRY;
+int           soilAdcWet         = SOIL_ADC_WET;
+int           plantHealthScore   = 100;
+const char*   plantHealthGrade   = "A";
+const char*   plantHealthAdvice  = "Kondisi tanaman & iklim mikro optimal";
+uint16_t      wateringCount      = 0;
+unsigned long pumpOnMsTotal      = 0;
+unsigned long lastPumpTrackMs    = 0;
+bool          prevPumpForCount   = false;
+
 // Hasil kalkulasi Multi-Sensor Decision Engine (Opsi 1)
 float       vpdKpa            = 0.0f;
 const char* vpdZone           = "N/A"; // "LOW_HUMID" | "IDEAL" | "HIGH_STRESS" | "N/A"
@@ -201,6 +233,21 @@ unsigned long lightDayStartMs = 0;
 unsigned long lightExposureMs = 0;
 unsigned long lastLightTrackMs = 0;
 bool        lightRestActive   = false;
+
+// Opsi 2 Edge ML: Online Linear Regression (Time-to-Dry) & Z-Score Anomaly Detection
+#define ML_RING_SIZE 20
+float         mlTimeSecRing[ML_RING_SIZE];
+float         mlSoilRing[ML_RING_SIZE];
+uint8_t       mlSampleCount      = 0;
+uint8_t       mlWriteIdx         = 0;
+unsigned long lastMlSampleMs     = 0;
+float         mlSoilSlopePerMin  = 0.0f;
+float         mlTimeToDryMin     = -1.0f; // < 0 berarti tidak sedang mengering / stabil
+const char*   mlTrendLabel       = "KALIBRASI"; // "KALIBRASI"|"SUDAH_KERING"|"MENGERING"|"MEMBASAH"|"STABIL"
+float         mlSoilZScore       = 0.0f;
+bool          mlAnomalyActive    = false;
+unsigned long mlAnomalyHoldUntil = 0;
+const char*   mlAnomalyReason    = "NORMAL";
 
 // Mode Operasi & Status Aktuator
 bool isAutoMode     = true;
@@ -216,10 +263,19 @@ int8_t lastHwTemp  = -1;
 int8_t lastHwAlarm = -1;
 
 // Cache metadata Wi-Fi agar tidak memanggil LwIP/RSSI berulang kali tiap request
-bool cachedStaConnected = false;
-int  cachedRssi         = 0;
-char cachedActiveIp[16] = "192.168.4.1";
-char cachedApIp[16]     = "192.168.4.1";
+bool    cachedStaConnected = false;
+int     cachedRssi         = 0;
+uint8_t cachedApClients    = 0;
+char    cachedActiveIp[16] = "192.168.4.1";
+char    cachedApIp[16]     = "192.168.4.1";
+
+// Opsi 4: Edge-Resilient IoT (mDNS + Cloud Failure Backoff agar lokal selalu 100% responsif)
+const char*   MDNS_HOSTNAME      = "greenhouse";
+bool          mdnsActive         = false;
+uint8_t       cloudFailStreak    = 0;
+unsigned long cloudBackoffUntilMs = 0;
+#define CLOUD_FAIL_MAX_STREAK    3
+#define CLOUD_BACKOFF_MS         30000UL
 
 // Status layar OLED & dirty-line cache (8 baris x 21 karakter + null)
 bool oledConnected = false;
@@ -389,6 +445,7 @@ void formatIpToBuf(const IPAddress& ip, char* buf, size_t len) {
 void refreshWifiMetaCache() {
   cachedStaConnected = (WiFi.status() == WL_CONNECTED);
   cachedRssi = cachedStaConnected ? WiFi.RSSI() : 0;
+  cachedApClients = (uint8_t)WiFi.softAPgetStationNum();
   formatIpToBuf(cachedStaConnected ? WiFi.localIP() : WiFi.softAPIP(), cachedActiveIp, sizeof(cachedActiveIp));
   formatIpToBuf(WiFi.softAPIP(), cachedApIp, sizeof(cachedApIp));
 }
@@ -398,12 +455,15 @@ void updateOledDisplay() {
 
   char line[22];
 
-  oledDrawTextLine(0, "GREENHOUSE ESP32 V4");
+  snprintf(line, sizeof(line), "GH V2 [%.7s]", plantProfile);
+  oledDrawTextLine(0, line);
 
-  snprintf(line, sizeof(line), "IP: %s", cachedActiveIp);
+  snprintf(line, sizeof(line), "IP:%s", cachedActiveIp);
   oledDrawTextLine(1, line);
 
-  if (cachedStaConnected) {
+  if (mdnsActive) {
+    snprintf(line, sizeof(line), "greenhouse.local");
+  } else if (cachedStaConnected) {
     snprintf(line, sizeof(line), "AP:192.168.4.1 %ddBm", cachedRssi);
   } else {
     snprintf(line, sizeof(line), "AP: 192.168.4.1");
@@ -418,23 +478,29 @@ void updateOledDisplay() {
   oledDrawTextLine(3, line);
 
   if (dhtValid) {
-    snprintf(line, sizeof(line), "Suhu:%4.1fC RH:%2.0f%%", temperatureC, humidityAir);
+    snprintf(line, sizeof(line), "%4.1fC %2.0f%% VPD:%.2f", temperatureC, humidityAir, vpdKpa);
   } else {
-    snprintf(line, sizeof(line), "Suhu: --   RH: --");
+    snprintf(line, sizeof(line), "Suhu:-- RH:-- VPD:--");
   }
   oledDrawTextLine(4, line);
 
-  snprintf(line, sizeof(line), "Cahaya:%3d%%", lightPercent);
+  snprintf(line, sizeof(line), "C:%3d%% Skor:%3d(%s)", lightPercent, plantHealthScore, plantHealthGrade);
   oledDrawTextLine(5, line);
 
-  snprintf(line, sizeof(line), "Pmp:%-3s Grw:%-3s",
-           pumpState ? "ON" : "OFF",
-           growLightState ? "ON" : "OFF");
+  const char* pmpTag = irrFaultLatched ? "FLT"
+                       : (irrPhase == IRR_PULSING) ? "PLS"
+                       : (irrPhase == IRR_SOAKING) ? "RSP"
+                       : (pumpState ? "ON" : "OFF");
+  snprintf(line, sizeof(line), "P:%-3s G:%-3s T4:%-3s",
+           pmpTag,
+           growLightState ? "ON" : "OFF",
+           fanState ? "ON" : "OFF");
   oledDrawTextLine(6, line);
 
-  snprintf(line, sizeof(line), "%-6s | %s",
+  snprintf(line, sizeof(line), "%-6s|%-4.4s|AP:%u",
            isAutoMode ? "AUTO" : "MANUAL",
-           alertLevel);
+           alertLevel,
+           (unsigned int)cachedApClients);
   oledDrawTextLine(7, line);
 
   oledDirty = false;
@@ -567,9 +633,15 @@ void readFastSensors() {
     else rawSoilAdc = c;
   }
 
-  int mappedSoil = POT_INVERTED
-                      ? map(rawSoilAdc, SOIL_ADC_DRY, SOIL_ADC_WET, 0, 100)
-                      : map(rawSoilAdc, SOIL_ADC_WET, SOIL_ADC_DRY, 0, 100);
+  // Pemetaan otomatis berbasis kalibrasi Zero-Code NVS (mendukung dry>wet maupun dry<wet)
+  int mappedSoil = 0;
+  if (abs(soilAdcDry - soilAdcWet) >= 50) {
+    mappedSoil = map(rawSoilAdc, soilAdcDry, soilAdcWet, 0, 100);
+  } else {
+    mappedSoil = POT_INVERTED
+                   ? map(rawSoilAdc, SOIL_ADC_DRY, SOIL_ADC_WET, 0, 100)
+                   : map(rawSoilAdc, SOIL_ADC_WET, SOIL_ADC_DRY, 0, 100);
+  }
   soilMoisture = constrain(mappedSoil, 0, 100);
 
   sampleSonarNonBlocking();
@@ -635,6 +707,12 @@ void loadThresholdsFromNvs() {
   threshStopSoil    = prefs.getInt("stopSoil", 60);
   threshMinLight    = prefs.getInt("minLight", 35);
   threshMaxLightHrs = prefs.getFloat("maxLightH", 12.0f);
+  soilAdcDry        = prefs.getInt("adcDry", SOIL_ADC_DRY);
+  soilAdcWet        = prefs.getInt("adcWet", SOIL_ADC_WET);
+  if (abs(soilAdcDry - soilAdcWet) < 50) {
+    soilAdcDry = SOIL_ADC_DRY;
+    soilAdcWet = SOIL_ADC_WET;
+  }
   if (threshStopSoil < threshMinSoil + HYST_SOIL_PCT) {
     threshStopSoil = constrain(threshMinSoil + 15, threshMinSoil + HYST_SOIL_PCT, 98);
   }
@@ -662,7 +740,94 @@ void saveThresholdsToNvs() {
   if (fabsf(prefs.getFloat("maxLightH", -1.0f) - threshMaxLightHrs) > 0.05f) {
     prefs.putFloat("maxLightH", threshMaxLightHrs);
   }
+  if (prefs.getInt("adcDry", -1) != soilAdcDry) {
+    prefs.putInt("adcDry", soilAdcDry);
+  }
+  if (prefs.getInt("adcWet", -1) != soilAdcWet) {
+    prefs.putInt("adcWet", soilAdcWet);
+  }
   prefs.end();
+}
+
+void applySoilCalibrationAction(const char* action) {
+  if (strcasecmp(action, "dry") == 0) {
+    if (rawSoilAdc >= 0 && rawSoilAdc <= 4095 && abs(rawSoilAdc - soilAdcWet) >= 50) {
+      soilAdcDry = rawSoilAdc;
+    }
+  } else if (strcasecmp(action, "wet") == 0) {
+    if (rawSoilAdc >= 0 && rawSoilAdc <= 4095 && abs(soilAdcDry - rawSoilAdc) >= 50) {
+      soilAdcWet = rawSoilAdc;
+    }
+  } else if (strcasecmp(action, "reset") == 0) {
+    soilAdcDry = SOIL_ADC_DRY;
+    soilAdcWet = SOIL_ADC_WET;
+  }
+}
+
+void updatePlantHealthAnalytics(unsigned long now) {
+  // Akumulasi durasi pompa & jumlah penyiraman
+  if (lastPumpTrackMs == 0) lastPumpTrackMs = now;
+  unsigned long dt = now - lastPumpTrackMs;
+  lastPumpTrackMs = now;
+  if (pumpState && dt <= 10000UL) {
+    pumpOnMsTotal += dt;
+  }
+  if (pumpState && !prevPumpForCount) {
+    wateringCount++;
+  }
+  prevPumpForCount = pumpState;
+
+  // Hitung Plant Health Score (0 - 100) berdasarkan 5 sensor + kondisi anomali
+  int score = 100;
+  if (soilMoisture < effectiveMinSoil) {
+    int diff = effectiveMinSoil - soilMoisture;
+    score -= min(40, diff * 2);
+  } else if (soilMoisture > 90) {
+    score -= 10;
+  }
+
+  if (dhtValid) {
+    if (temperatureC >= threshMaxTemp + 2.0f) score -= 25;
+    else if (temperatureC > threshMaxTemp) score -= 15;
+    if (vpdKpa > 1.5f) score -= 10;
+  }
+
+  if (lightPercent < threshMinLight && !lightRestActive) {
+    score -= 15;
+  }
+
+  if (tankValid) {
+    if (tankLevel < THRESH_MIN_TANK) score -= 20;
+    else if (tankLevel < 30) score -= 10;
+  }
+
+  if (irrFaultLatched || mlAnomalyActive) {
+    score -= 20;
+  }
+
+  plantHealthScore = constrain(score, 0, 100);
+  if (plantHealthScore >= 85) plantHealthGrade = "A";
+  else if (plantHealthScore >= 70) plantHealthGrade = "B";
+  else if (plantHealthScore >= 50) plantHealthGrade = "C";
+  else plantHealthGrade = "D";
+
+  if (irrFaultLatched) {
+    plantHealthAdvice = "Cek selang air / probe tanah, lalu klik Reset Anomali";
+  } else if (lowTankAlert) {
+    plantHealthAdvice = "Segera isi ulang wadah air (<15%), pompa terkunci";
+  } else if (mlAnomalyActive) {
+    plantHealthAdvice = "Periksa kabel probe (terdeteksi lonjakan/drop mendadak)";
+  } else if (drySoilLatched) {
+    plantHealthAdvice = "Media tanam kering, penyiraman Pulse & Soak sedang aktif";
+  } else if (dhtValid && vpdKpa > 1.5f) {
+    plantHealthAdvice = "Penguapan tinggi (VPD), jaga kecukupan air & teduhkan pot";
+  } else if (highTempLatched) {
+    plantHealthAdvice = "Suhu udara tinggi, pindahkan pot ke area lebih sejuk";
+  } else if (lowLightLatched) {
+    plantHealthAdvice = "Cahaya kurang, Grow Light membantu fotosintesis";
+  } else {
+    plantHealthAdvice = "Kondisi tanaman & iklim mikro optimal";
+  }
 }
 
 // Hitung VPD (Vapor Pressure Deficit, kPa) dari DHT11 menggunakan rumus Tetens
@@ -710,14 +875,135 @@ void updateAgronomyMetrics(unsigned long now) {
   lightRestActive = (lightHrs >= threshMaxLightHrs);
 }
 
+// Opsi 2 Edge ML: Online Linear Regression (Prediksi Waktu Kering) + Z-Score Deteksi Anomali
+void updateEdgeMlModel(unsigned long now) {
+  float currentSoil = (float)soilMoisture;
+  float currentSec  = now / 1000.0f;
+
+  // 1) Z-Score Anomaly Detection terhadap jendela sampel sebelumnya (sebelum memasukkan sampel baru)
+  if (mlSampleCount >= 5) {
+    float sum = 0.0f;
+    for (uint8_t i = 0; i < mlSampleCount; i++) {
+      sum += mlSoilRing[i];
+    }
+    float mean = sum / (float)mlSampleCount;
+    float varSum = 0.0f;
+    for (uint8_t i = 0; i < mlSampleCount; i++) {
+      float d = mlSoilRing[i] - mean;
+      varSum += d * d;
+    }
+    float stdDev = sqrtf(varSum / (float)mlSampleCount);
+    float stdSafe = (stdDev < 2.0f) ? 2.0f : stdDev; // Floor 2% agar noise ADC kecil tidak memicu false alarm
+    float delta = currentSoil - mean;
+    mlSoilZScore = delta / stdSafe;
+
+    if (fabsf(mlSoilZScore) >= 3.0f && fabsf(delta) >= 15.0f) {
+      mlAnomalyActive = true;
+      mlAnomalyHoldUntil = now + 15000UL;
+      mlAnomalyReason = (delta < 0.0f)
+                          ? "DROP MENDADAK (Cek probe tercabut/longgar)"
+                          : "LONJAKAN MENDADAK (Cek kabel/korsleting probe)";
+    } else if (mlAnomalyActive && now >= mlAnomalyHoldUntil) {
+      mlAnomalyActive = false;
+      mlAnomalyReason = "NORMAL";
+    }
+  } else {
+    mlSoilZScore = 0.0f;
+    mlAnomalyActive = false;
+    mlAnomalyReason = "NORMAL";
+  }
+
+  // 2) Simpan ke sliding window ring buffer (20 sampel x 3 detik = jendela 60 detik)
+  mlTimeSecRing[mlWriteIdx] = currentSec;
+  mlSoilRing[mlWriteIdx]    = currentSoil;
+  mlWriteIdx = (mlWriteIdx + 1) % ML_RING_SIZE;
+  if (mlSampleCount < ML_RING_SIZE) mlSampleCount++;
+
+  // 3) Online Linear Regression (Ordinary Least Squares) untuk laju pengeringan & prediksi waktu kering
+  if (mlSampleCount < 5) {
+    mlSoilSlopePerMin = 0.0f;
+    mlTimeToDryMin    = -1.0f;
+    mlTrendLabel      = "KALIBRASI";
+    return;
+  }
+
+  float meanX = 0.0f, meanY = 0.0f;
+  for (uint8_t i = 0; i < mlSampleCount; i++) {
+    meanX += mlTimeSecRing[i];
+    meanY += mlSoilRing[i];
+  }
+  meanX /= (float)mlSampleCount;
+  meanY /= (float)mlSampleCount;
+
+  float num = 0.0f, den = 0.0f;
+  for (uint8_t i = 0; i < mlSampleCount; i++) {
+    float dx = mlTimeSecRing[i] - meanX;
+    float dy = mlSoilRing[i] - meanY;
+    num += dx * dy;
+    den += dx * dx;
+  }
+
+  float slopePerSec = (den > 0.0001f) ? (num / den) : 0.0f;
+  mlSoilSlopePerMin = slopePerSec * 60.0f;
+
+  if (soilMoisture <= effectiveMinSoil) {
+    mlTimeToDryMin = 0.0f;
+    mlTrendLabel   = "SUDAH_KERING";
+  } else if (mlSoilSlopePerMin < -0.05f) {
+    float etaMin = (currentSoil - (float)effectiveMinSoil) / (-mlSoilSlopePerMin);
+    mlTimeToDryMin = constrain(etaMin, 0.1f, 999.0f);
+    mlTrendLabel   = "MENGERING";
+  } else if (mlSoilSlopePerMin > 0.15f) {
+    mlTimeToDryMin = -1.0f;
+    mlTrendLabel   = "MEMBASAH";
+  } else {
+    mlTimeToDryMin = -1.0f;
+    mlTrendLabel   = "STABIL";
+  }
+}
+
+void resetIrrigationFault() {
+  irrFaultLatched = false;
+  irrFaultReason  = "NORMAL";
+  irrPhase        = IRR_IDLE;
+  irrPulseCount   = 0;
+  irrSoilGain     = 0;
+}
+
+const char* irrPhaseToStr() {
+  switch (irrPhase) {
+    case IRR_PULSING: return "PULSING";
+    case IRR_SOAKING: return "SOAKING";
+    case IRR_FAULT:   return "FAULT";
+    default:          return "IDLE";
+  }
+}
+
+int irrPhaseRemainSec(unsigned long now) {
+  if (irrPhase == IRR_PULSING) {
+    unsigned long el = now - irrPhaseStartMs;
+    return (el >= PULSE_ON_MS) ? 0 : (int)((PULSE_ON_MS - el + 999UL) / 1000UL);
+  }
+  if (irrPhase == IRR_SOAKING) {
+    unsigned long el = now - irrPhaseStartMs;
+    return (el >= PULSE_SOAK_MS) ? 0 : (int)((PULSE_SOAK_MS - el + 999UL) / 1000UL);
+  }
+  return 0;
+}
+
 // Evaluasi logika + eksekusi GPIO instan; OLED ditandai dirty untuk update non-blocking
 void evaluateSystemLogic() {
-  updateAgronomyMetrics(millis());
+  unsigned long now = millis();
+  updateAgronomyMetrics(now);
 
   if (soilMoisture < effectiveMinSoil) {
     drySoilLatched = true;
   } else if (soilMoisture >= effectiveStopSoil) {
     drySoilLatched = false;
+    // Auto-clear fault jika tanah sudah benar-benar kembali lembap
+    if (irrFaultLatched) {
+      resetIrrigationFault();
+    }
   }
 
   if (lightRestActive) {
@@ -747,38 +1033,96 @@ void evaluateSystemLogic() {
   bool severeTemp = dhtValid && (temperatureC >= (threshMaxTemp + 2.0f));
   bool highVpdStress = dhtValid && (vpdKpa > 1.5f);
 
-  // FR-02: Kendali Otomatis (AUTO)
+  // FR-02: Kendali Otomatis (AUTO) dengan Closed-Loop Pulse & Soak + Self-Diagnostic
   if (isAutoMode) {
     growLightState = lowLightLatched && !lightRestActive;
     fanState       = highTempLatched; // Indikator Suhu Tinggi (LED4 Biru)
-    pumpState      = (drySoilLatched && !lowTankAlert);
-    buzzerState    = (drySoilLatched && lowTankAlert) || lowTankAlert || severeTemp || (highTempLatched && drySoilLatched);
+
+    if (lowTankAlert) {
+      pumpState = false;
+      if (irrPhase == IRR_PULSING || irrPhase == IRR_SOAKING) {
+        irrPhase = IRR_IDLE;
+      }
+    } else if (irrFaultLatched) {
+      irrPhase  = IRR_FAULT;
+      pumpState = false;
+    } else if (drySoilLatched) {
+      if (irrPhase == IRR_IDLE) {
+        irrPhase            = IRR_PULSING;
+        irrPhaseStartMs     = now;
+        irrPulseCount       = 1;
+        irrSessionStartSoil = soilMoisture;
+        irrSoilGain         = 0;
+      } else if (irrPhase == IRR_PULSING) {
+        irrSoilGain = soilMoisture - irrSessionStartSoil;
+        if (now - irrPhaseStartMs >= PULSE_ON_MS) {
+          irrPhase        = IRR_SOAKING;
+          irrPhaseStartMs = now;
+        }
+      } else if (irrPhase == IRR_SOAKING) {
+        irrSoilGain = soilMoisture - irrSessionStartSoil;
+        if (now - irrPhaseStartMs >= PULSE_SOAK_MS) {
+          // Closed-Loop Verification: cek apakah tanah benar-benar naik setelah beberapa siklus
+          if (irrPulseCount >= MAX_NO_GAIN_PULSES && irrSoilGain < MIN_SOIL_GAIN_PCT) {
+            irrFaultLatched = true;
+            irrFaultReason  = "Selang lepas / pompa buntu / probe tidak meresap";
+            irrPhase        = IRR_FAULT;
+          } else {
+            // Jika air meresap baik, reset jendela acuan kenaikan untuk siklus berikutnya
+            if (irrSoilGain >= MIN_SOIL_GAIN_PCT) {
+              irrSessionStartSoil = soilMoisture;
+              irrPulseCount       = 1;
+            } else {
+              irrPulseCount++;
+            }
+            irrPhase        = IRR_PULSING;
+            irrPhaseStartMs = now;
+          }
+        }
+      }
+      pumpState = (irrPhase == IRR_PULSING);
+    } else {
+      irrPhase      = IRR_IDLE;
+      irrPulseCount = 0;
+      irrSoilGain   = 0;
+      pumpState     = false;
+    }
+
+    buzzerState = irrFaultLatched || (drySoilLatched && lowTankAlert) || lowTankAlert || severeTemp || (highTempLatched && drySoilLatched);
+  } else {
+    // Mode MANUAL: hentikan state machine pulse otomatis
+    if (irrPhase == IRR_PULSING || irrPhase == IRR_SOAKING) {
+      irrPhase = IRR_IDLE;
+    }
   }
 
-  // FR-02 & FR-03: Proteksi pompa kering WAJIB berlaku di mode AUTO maupun MANUAL
-  if (lowTankAlert) {
+  // FR-02 & FR-03: Proteksi pompa kering & fault lock WAJIB berlaku
+  if (lowTankAlert || (isAutoMode && irrFaultLatched)) {
     pumpState = false;
   }
 
   // Rekam alasan pasti status pompa untuk debugging cepat
   if (lowTankAlert) {
     pumpReason = "OFF: proteksi air wadah < 15%";
+  } else if (irrFaultLatched && isAutoMode) {
+    pumpReason = "OFF: FAULT-LOCK (tanah tidak naik setelah 3 siklus siram)";
   } else if (!isAutoMode) {
     pumpReason = pumpState ? "ON: MODE MANUAL (tidak stop otomatis!)" : "OFF: MODE MANUAL";
-  } else if (drySoilLatched) {
-    if (highVpdStress && soilMoisture >= threshMinSoil && soilMoisture < effectiveMinSoil) {
-      pumpReason = "ON: AUTO adaptif VPD tinggi (ambang +5%)";
-    } else if (soilMoisture < effectiveMinSoil) {
-      pumpReason = "ON: AUTO tanah < effectiveMinSoil";
-    } else {
-      pumpReason = "ON: AUTO menuju target stopSoil (histeresis)";
-    }
+  } else if (irrPhase == IRR_PULSING) {
+    pumpReason = highVpdStress
+                   ? "ON: PULSE SIRAM adaptif VPD tinggi (+5%)"
+                   : "ON: PULSE SIRAM aktif (5 detik)";
+  } else if (irrPhase == IRR_SOAKING) {
+    pumpReason = "OFF: JEDA RESAP 5 detik (verifikasi closed-loop)";
   } else {
     pumpReason = "OFF: AUTO tanah sudah cukup lembap (>= stopSoil)";
   }
 
-  // FR-04: Penentuan Status Kondisi Sistem (PRD v2.0 + Opsi 1 VPD Adaptif)
-  if (drySoilLatched && lowTankAlert) {
+  // FR-04: Penentuan Status Kondisi Sistem (PRD v2.0 + Opsi 1 VPD + Opsi 2 Closed-Loop)
+  if (irrFaultLatched) {
+    alertLevel   = "CRITICAL";
+    systemStatus = "ANOMALI IRIGASI - Cek Selang / Pompa / Probe";
+  } else if (drySoilLatched && lowTankAlert) {
     alertLevel   = "CRITICAL";
     systemStatus = "KRITIS - Tanah Kering & Air Habis";
   } else if (lowTankAlert) {
@@ -787,6 +1131,9 @@ void evaluateSystemLogic() {
   } else if (severeTemp || (highTempLatched && drySoilLatched)) {
     alertLevel   = "CRITICAL";
     systemStatus = "KRITIS - Suhu Panas & Tanah Kering";
+  } else if (irrPhase == IRR_SOAKING) {
+    alertLevel   = "ACTIVE";
+    systemStatus = "JEDA RESAP (PULSE & SOAK) - Verifikasi Tanah";
   } else if (drySoilLatched && highVpdStress) {
     alertLevel   = "ACTIVE";
     systemStatus = "MENYIRAM (ADAPTIF VPD) - Stres Transpirasi";
@@ -795,7 +1142,7 @@ void evaluateSystemLogic() {
     systemStatus = "MENYIRAM & GROW LIGHT AKTIF";
   } else if (drySoilLatched) {
     alertLevel   = "ACTIVE";
-    systemStatus = "MENYIRAM - Tanah Kering";
+    systemStatus = "MENYIRAM (PULSE) - Tanah Kering";
   } else if (highVpdStress) {
     alertLevel   = "ACTIVE";
     systemStatus = "STRES TRANSPIRASI - Ambang Siram +5%";
@@ -814,6 +1161,7 @@ void evaluateSystemLogic() {
   }
 
   applyHardwareOutputs();
+  updatePlantHealthAnalytics(now);
   oledDirty = true;
 }
 
@@ -845,6 +1193,7 @@ void handlePhysicalButtons(unsigned long now) {
 
   if (isButtonPressedEdge(btnMode, now)) {
     isAutoMode = !isAutoMode;
+    if (irrFaultLatched) resetIrrigationFault();
     Serial.printf("[BTN1-33] Mode -> %s\n", isAutoMode ? "AUTO" : "MANUAL");
     changed = true;
   }
@@ -951,8 +1300,17 @@ void sendStatusJson() {
   }
 
   float lightHours = lightExposureMs / 3600000.0f;
+  char ttdStr[12];
+  if (mlTimeToDryMin >= 0.0f) snprintf(ttdStr, sizeof(ttdStr), "%.1f", mlTimeToDryMin);
+  else strcpy(ttdStr, "null");
 
-  char jsonBuf[1280];
+  unsigned long pumpSecTotal = pumpOnMsTotal / 1000UL;
+  int waterEstMl = (int)(pumpSecTotal * 18UL); // Estimasi debit pompa celup mini 5V (~18 mL/detik)
+  int estCyclesLeft = tankValid ? max(0, (tankLevel - THRESH_MIN_TANK) / 5) : -1;
+
+  bool inCloudBackoff = (cloudBackoffUntilMs > millis());
+
+  char jsonBuf[2304];
   snprintf(
     jsonBuf, sizeof(jsonBuf),
     "{\"project\":\"Sistem Penyiraman Tanaman Otomatis & Mini Greenhouse\","
@@ -1004,6 +1362,42 @@ void sendStatusJson() {
       "\"lightHours\":%.2f,"
       "\"maxLightHours\":%.1f,"
       "\"lightRestActive\":%s"
+    "},"
+    "\"ml\":{"
+      "\"samples\":%u,"
+      "\"slopePerMin\":%.2f,"
+      "\"timeToDryMin\":%s,"
+      "\"trend\":\"%s\","
+      "\"zScore\":%.2f,"
+      "\"anomaly\":%s,"
+      "\"anomalyReason\":\"%s\""
+    "},"
+    "\"irrigation\":{"
+      "\"phase\":\"%s\","
+      "\"pulseCount\":%u,"
+      "\"maxPulses\":%d,"
+      "\"phaseRemainSec\":%d,"
+      "\"soilGain\":%d,"
+      "\"fault\":%s,"
+      "\"faultReason\":\"%s\""
+    "},"
+    "\"analytics\":{"
+      "\"healthScore\":%d,"
+      "\"healthGrade\":\"%s\","
+      "\"advice\":\"%s\","
+      "\"wateringCount\":%u,"
+      "\"pumpSecTotal\":%lu,"
+      "\"waterEstMl\":%d,"
+      "\"estCyclesLeft\":%d,"
+      "\"soilAdcDry\":%d,"
+      "\"soilAdcWet\":%d"
+    "},"
+    "\"edge\":{"
+      "\"mdns\":\"greenhouse.local\","
+      "\"mdnsActive\":%s,"
+      "\"apClients\":%u,"
+      "\"cloudBackoff\":%s,"
+      "\"offlineReady\":true"
     "}}",
     cachedActiveIp,
     cachedApIp,
@@ -1043,7 +1437,33 @@ void sendStatusJson() {
     effectiveStopSoil,
     lightHours,
     threshMaxLightHrs,
-    lightRestActive ? "true" : "false"
+    lightRestActive ? "true" : "false",
+    (unsigned int)mlSampleCount,
+    mlSoilSlopePerMin,
+    ttdStr,
+    mlTrendLabel,
+    mlSoilZScore,
+    mlAnomalyActive ? "true" : "false",
+    mlAnomalyReason,
+    irrPhaseToStr(),
+    (unsigned int)irrPulseCount,
+    MAX_NO_GAIN_PULSES,
+    irrPhaseRemainSec(millis()),
+    irrSoilGain,
+    irrFaultLatched ? "true" : "false",
+    irrFaultReason,
+    plantHealthScore,
+    plantHealthGrade,
+    plantHealthAdvice,
+    (unsigned int)wateringCount,
+    pumpSecTotal,
+    waterEstMl,
+    estCyclesLeft,
+    soilAdcDry,
+    soilAdcWet,
+    mdnsActive ? "true" : "false",
+    (unsigned int)cachedApClients,
+    inCloudBackoff ? "true" : "false"
   );
 
   sendCorsHeaders();
@@ -1094,7 +1514,9 @@ bool extractSubObject(const String& body, const char* key, String& outSub) {
 }
 
 void syncToCloudIfEnabled() {
+  unsigned long now = millis();
   if (!cachedStaConnected || strlen(CLOUD_BASE_URL) == 0) return;
+  if (cloudBackoffUntilMs > now) return; // Edge-Resilient backoff: jangan blokir lokal bila internet putus
 
   char tempStr[12], humStr[12], tankStr[8], vpdStr[12];
   if (dhtValid) {
@@ -1110,8 +1532,15 @@ void syncToCloudIfEnabled() {
   else strcpy(tankStr, "null");
 
   float lightHours = lightExposureMs / 3600000.0f;
+  char ttdStr[12];
+  if (mlTimeToDryMin >= 0.0f) snprintf(ttdStr, sizeof(ttdStr), "%.1f", mlTimeToDryMin);
+  else strcpy(ttdStr, "null");
 
-  char payload[1280];
+  unsigned long pumpSecTotal = pumpOnMsTotal / 1000UL;
+  int waterEstMl = (int)(pumpSecTotal * 18UL);
+  int estCyclesLeft = tankValid ? max(0, (tankLevel - THRESH_MIN_TANK) / 5) : -1;
+
+  char payload[2304];
   snprintf(
     payload, sizeof(payload),
     "{\"ip\":\"%s\",\"apIp\":\"%s\",\"apSsid\":\"%s\",\"oledActive\":%s,"
@@ -1124,7 +1553,15 @@ void syncToCloudIfEnabled() {
     "\"actuators\":{\"pump\":%s,\"fan\":%s,\"growLight\":%s,\"buzzer\":%s},"
     "\"thresholds\":{\"maxTemp\":%.1f,\"minSoil\":%d,\"stopSoil\":%d,\"minLight\":%d,\"maxLightHours\":%.1f},"
     "\"agronomy\":{\"profile\":\"%s\",\"vpd\":%s,\"vpdZone\":\"%s\",\"vpdOffset\":%d,"
-      "\"effectiveMinSoil\":%d,\"effectiveStopSoil\":%d,\"lightHours\":%.2f,\"maxLightHours\":%.1f,\"lightRestActive\":%s}}",
+      "\"effectiveMinSoil\":%d,\"effectiveStopSoil\":%d,\"lightHours\":%.2f,\"maxLightHours\":%.1f,\"lightRestActive\":%s},"
+    "\"ml\":{\"samples\":%u,\"slopePerMin\":%.2f,\"timeToDryMin\":%s,\"trend\":\"%s\","
+      "\"zScore\":%.2f,\"anomaly\":%s,\"anomalyReason\":\"%s\"},"
+    "\"irrigation\":{\"phase\":\"%s\",\"pulseCount\":%u,\"maxPulses\":%d,\"phaseRemainSec\":%d,"
+      "\"soilGain\":%d,\"fault\":%s,\"faultReason\":\"%s\"},"
+    "\"analytics\":{\"healthScore\":%d,\"healthGrade\":\"%s\",\"advice\":\"%s\","
+      "\"wateringCount\":%u,\"pumpSecTotal\":%lu,\"waterEstMl\":%d,\"estCyclesLeft\":%d,"
+      "\"soilAdcDry\":%d,\"soilAdcWet\":%d},"
+    "\"edge\":{\"mdns\":\"greenhouse.local\",\"mdnsActive\":%s,\"apClients\":%u,\"cloudBackoff\":false,\"offlineReady\":true}}",
     cachedActiveIp, cachedApIp, AP_SSID, oledConnected ? "true" : "false",
     cachedRssi, millis() / 1000UL, (unsigned int)ESP.getFreeHeap(),
     isAutoMode ? "AUTO" : "MANUAL", alertLevel, systemStatus,
@@ -1137,7 +1574,16 @@ void syncToCloudIfEnabled() {
     threshMaxTemp, threshMinSoil, threshStopSoil, threshMinLight, threshMaxLightHrs,
     plantProfile, vpdStr, vpdZone, vpdOffsetPct,
     effectiveMinSoil, effectiveStopSoil, lightHours, threshMaxLightHrs,
-    lightRestActive ? "true" : "false"
+    lightRestActive ? "true" : "false",
+    (unsigned int)mlSampleCount, mlSoilSlopePerMin, ttdStr, mlTrendLabel,
+    mlSoilZScore, mlAnomalyActive ? "true" : "false", mlAnomalyReason,
+    irrPhaseToStr(), (unsigned int)irrPulseCount, MAX_NO_GAIN_PULSES,
+    irrPhaseRemainSec(millis()), irrSoilGain,
+    irrFaultLatched ? "true" : "false", irrFaultReason,
+    plantHealthScore, plantHealthGrade, plantHealthAdvice,
+    (unsigned int)wateringCount, pumpSecTotal, waterEstMl, estCyclesLeft,
+    soilAdcDry, soilAdcWet,
+    mdnsActive ? "true" : "false", (unsigned int)cachedApClients
   );
 
   WiFiClientSecure client;
@@ -1155,6 +1601,8 @@ void syncToCloudIfEnabled() {
 
   int code = http.POST((uint8_t*)payload, strlen(payload));
   if (code == 200) {
+    cloudFailStreak = 0;
+    cloudBackoffUntilMs = 0;
     String resp = http.getString();
     String sub, val;
     bool needEval = false;
@@ -1164,7 +1612,13 @@ void syncToCloudIfEnabled() {
       if (extractJsonObjectField(sub, "seq", val)) seq = strtoul(val.c_str(), nullptr, 10);
       if (seq > lastAckControlSeq) {
         lastAckControlSeq = seq;
-        if (extractJsonObjectField(sub, "mode", val)) isAutoMode = val.equalsIgnoreCase("AUTO");
+        if (extractJsonObjectField(sub, "mode", val)) {
+          isAutoMode = val.equalsIgnoreCase("AUTO");
+          if (irrFaultLatched) resetIrrigationFault();
+        }
+        if (extractJsonObjectField(sub, "resetFault", val) && parseBoolStr(val)) {
+          resetIrrigationFault();
+        }
         if (extractJsonObjectField(sub, "pump", val)) { isAutoMode = false; pumpState = parseBoolStr(val); }
         if (extractJsonObjectField(sub, "fan", val)) { isAutoMode = false; fanState = parseBoolStr(val); }
         if (extractJsonObjectField(sub, "growLight", val)) { isAutoMode = false; growLightState = parseBoolStr(val); }
@@ -1178,6 +1632,9 @@ void syncToCloudIfEnabled() {
       if (extractJsonObjectField(sub, "seq", val)) seq = strtoul(val.c_str(), nullptr, 10);
       if (seq > lastAckThreshSeq) {
         lastAckThreshSeq = seq;
+        if (extractJsonObjectField(sub, "calibSoil", val)) {
+          applySoilCalibrationAction(val.c_str());
+        }
         bool hasPreset = false;
         if (extractJsonObjectField(sub, "profile", val)) {
           val.toUpperCase();
@@ -1221,6 +1678,12 @@ void syncToCloudIfEnabled() {
     }
 
     if (needEval) evaluateSystemLogic();
+  } else {
+    if (cloudFailStreak < CLOUD_FAIL_MAX_STREAK) cloudFailStreak++;
+    if (cloudFailStreak >= CLOUD_FAIL_MAX_STREAK) {
+      cloudBackoffUntilMs = millis() + CLOUD_BACKOFF_MS;
+      Serial.println(F("[EDGE] Cloud tidak terjangkau 3x -> backoff 30d (mode lokal tetap 100% aktif)."));
+    }
   }
   http.end();
 }
@@ -1308,6 +1771,10 @@ void handleApiControl() {
 
   if (extractParamValue("mode", val)) {
     isAutoMode = val.equalsIgnoreCase("AUTO");
+    if (irrFaultLatched) resetIrrigationFault();
+  }
+  if (extractParamValue("resetFault", val) && parseBoolStr(val)) {
+    resetIrrigationFault();
   }
   if (extractParamValue("pump", val)) {
     isAutoMode = false;
@@ -1334,6 +1801,12 @@ void handleApiControl() {
 void handleApiThreshold() {
   String val;
   bool appliedPreset = false;
+  bool didCalib = false;
+
+  if (extractParamValue("calibSoil", val)) {
+    applySoilCalibrationAction(val.c_str());
+    didCalib = true;
+  }
 
   if (extractParamValue("profile", val)) {
     val.toUpperCase();
@@ -1345,7 +1818,7 @@ void handleApiThreshold() {
     }
   }
 
-  if (!appliedPreset) {
+  if (!appliedPreset && !didCalib) {
     bool manualEdit = false;
     if (extractParamValue("maxTemp", val)) {
       float parsed = val.toFloat();
@@ -1531,6 +2004,15 @@ void setup() {
   initOledDisplay();
   connectToWiFi();
 
+  // Opsi 4: Aktifkan mDNS lokal -> http://greenhouse.local/ tanpa hafal IP
+  if (MDNS.begin(MDNS_HOSTNAME)) {
+    MDNS.addService("http", "tcp", 80);
+    mdnsActive = true;
+    Serial.println(F("[OK] mDNS aktif: http://greenhouse.local/"));
+  } else {
+    mdnsActive = false;
+  }
+
   server.on("/", HTTP_GET, handleRoot);
   server.on("/index.html", HTTP_GET, handleRoot);
   server.on("/style.css", HTTP_GET, handleStyleCss);
@@ -1572,6 +2054,7 @@ void setup() {
   readFastSensors();
   readDhtSensor();
   evaluateSystemLogic();
+  updateEdgeMlModel(millis());
   updateOledDisplay();
 }
 
@@ -1599,6 +2082,12 @@ void loop() {
     readDhtSensor();
     evaluateSystemLogic();
     server.handleClient();
+  }
+
+  // Tugas 2B (Tiap 3000 ms): Edge ML (Online Linear Regression + Z-Score Deteksi Anomali)
+  if (now - lastMlSampleMs >= ML_SAMPLE_INTERVAL_MS) {
+    lastMlSampleMs = now;
+    updateEdgeMlModel(now);
   }
 
   // Tugas 3 (Tiap 1000 ms): Refresh cache IP/RSSI (tanpa background scan yang memutus AP!)

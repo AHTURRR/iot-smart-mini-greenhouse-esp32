@@ -1100,6 +1100,24 @@ input:disabled {
   border-color: var(--sig-critical-border);
 }
 
+.act-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.irr-meta {
+  margin-top: 3px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.irr-meta.fault {
+  color: var(--sig-critical);
+  font-weight: 700;
+}
+
 .threshold-box {
   margin-top: auto;
   padding-top: 14px;
@@ -1121,6 +1139,45 @@ input:disabled {
   grid-template-columns: repeat(3, 1fr);
   border-top: 1px solid var(--border);
   background: var(--bg-surface);
+}
+
+.ml-strip {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  border-top: 1px solid var(--border);
+  background: var(--bg-recess);
+}
+
+.health-strip {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.calib-box {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.calib-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.calib-head h3 {
+  margin: 0;
+}
+
+.calib-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .agro-cell {
@@ -1318,6 +1375,8 @@ input:disabled {
   .sensor-grid-primary,
   .sensor-grid-secondary,
   .agronomy-strip,
+  .ml-strip,
+  .health-strip,
   .profile-bar,
   .diagnostic-grid,
   .threshold-grid {

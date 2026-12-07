@@ -56,6 +56,42 @@ function defaultState() {
       maxLightHours: 12.0,
       lightRestActive: false,
     },
+    ml: {
+      samples: 0,
+      slopePerMin: 0,
+      timeToDryMin: null,
+      trend: "KALIBRASI",
+      zScore: 0,
+      anomaly: false,
+      anomalyReason: "NORMAL",
+    },
+    irrigation: {
+      phase: "IDLE",
+      pulseCount: 0,
+      maxPulses: 3,
+      phaseRemainSec: 0,
+      soilGain: 0,
+      fault: false,
+      faultReason: "NORMAL",
+    },
+    analytics: {
+      healthScore: 0,
+      healthGrade: "--",
+      advice: "Menunggu data ESP32...",
+      wateringCount: 0,
+      pumpSecTotal: 0,
+      waterEstMl: 0,
+      estCyclesLeft: -1,
+      soilAdcDry: 2900,
+      soilAdcWet: 1200,
+    },
+    edge: {
+      mdns: "greenhouse.local",
+      mdnsActive: false,
+      apClients: 0,
+      cloudBackoff: false,
+      offlineReady: true,
+    },
     pendingControl: null,
     pendingThreshold: null,
     controlSeq: 0,
@@ -195,6 +231,45 @@ function buildPublicStatus(state) {
           vpd: null,
           vpdZone: "N/A",
           vpdOffset: 0,
+        },
+    ml: isFresh
+      ? state.ml
+      : {
+          samples: 0,
+          slopePerMin: 0,
+          timeToDryMin: null,
+          trend: "KALIBRASI",
+          zScore: 0,
+          anomaly: false,
+          anomalyReason: "NORMAL",
+        },
+    irrigation: isFresh
+      ? state.irrigation
+      : {
+          phase: "IDLE",
+          pulseCount: 0,
+          maxPulses: 3,
+          phaseRemainSec: 0,
+          soilGain: 0,
+          fault: false,
+          faultReason: "NORMAL",
+        },
+    analytics: isFresh
+      ? state.analytics
+      : {
+          ...state.analytics,
+          healthScore: 0,
+          healthGrade: "--",
+          advice: "Menunggu data ESP32...",
+        },
+    edge: isFresh
+      ? state.edge
+      : {
+          mdns: "greenhouse.local",
+          mdnsActive: false,
+          apClients: 0,
+          cloudBackoff: false,
+          offlineReady: true,
         },
   };
 }

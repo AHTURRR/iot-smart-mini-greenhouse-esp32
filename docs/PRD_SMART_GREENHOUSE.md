@@ -215,11 +215,20 @@ Threshold awal tersimpan permanen di Flash NVS (`<Preferences.h>`). Pengguna dap
 - `0.4 – 1.5 kPa` (*Zona Ideal*): memakai ambang normal (`0%`).
 
 **Aturan otomasi:**
-1. **Penyiraman Adaptif + Histeresis:** `soil < effectiveMinSoil` **dan** `tankLevel >= 15%` → relay ON, LED3 ON; berhenti penuh saat `soil >= effectiveStopSoil`.
+1. **Penyiraman *Closed-Loop* (*Pulse & Soak*) + *Self-Diagnostic*:** Saat `soil < effectiveMinSoil` **dan** `tankLevel >= 15%`, pompa menyiram bertahap (**5 detik `PULSING`** → **5 detik `SOAKING` / jeda resap**) hingga `soil >= effectiveStopSoil`. Jika setelah **3 siklus berturut-turut** kelembapan tanah tidak naik minimal **`+3%`**, sistem otomatis mengunci pompa (**`FAULT-LOCK`**) dan membunyikan alarm **`ANOMALI IRIGASI - Cek Selang / Pompa / Probe`** (bisa di-reset lewat tombol **`Reset Anomali`** di HP atau ganti mode).
 2. **Proteksi pompa kering:** `tankLevel < 15%` → pompa dipaksa OFF, alarm aktif.
 3. **Grow light & Fase Cahaya Harian:** `light < minLight` → LED2 ON, **kecuali** akumulasi jam terang 24 jam sudah mencapai kuota profil (`lightRestActive = true` agar tanaman punya fase gelap istirahat).
 4. **Suhu tinggi:** `temperature > maxTemp` → LED4 ON.
 5. **Alarm kritis:** `(soil < effectiveMinSoil dan tankLevel < 15%)`, atau `temperature >= maxTemp + 2`, atau `(temperature > maxTemp dan soil < effectiveMinSoil)` → Buzzer + LED1 ON.
+
+### FR-02B Edge Machine Learning Ringan (Opsi 2 — Berjalan Offline di ESP32)
+1. **Prediksi Waktu Kering (*Online Linear Regression*):** ESP32 menyimpan *sliding window* 20 sampel terakhir kelembapan tanah (tiap 3 detik = jendela 60 detik), menghitung laju pengeringan (`%/menit`) dengan *Ordinary Least Squares*, lalu memprediksi sisa waktu menuju batas siram (`timeToDryMin`) beserta tren (`MENGERING`, `MEMBASAH`, `STABIL`, `SUDAH_KERING`).
+2. **Deteksi Anomali Sensor (*Z-Score*):** Sebelum memasukkan sampel baru, ESP32 menghitung `zScore = (soilNow - mean) / max(stdDev, 2.0)`. Jika `|zScore| >= 3.0` dan perubahan mendadak `>= 15%`, sistem memicu peringatan **`ANOMALI PROBE`** (*drop* atau lonjakan mendadak akibat probe tercabut/kabel longgar) dan mencatatnya di Event Log & CSV.
+
+### FR-02C Analitik Kesehatan Tanaman & Kalibrasi Zero-Code dari HP (Opsi 3)
+1. **Plant Health Score (`0–100` / Grade `A–D`) & Saran Otomatis:** ESP32 menghitung skor kondisi tanaman secara *real-time* dari kesesuaian 5 sensor + status anomali/fault, disertai rekomendasi tindakan bahasa manusia di layar HP.
+2. **Statistik Irigasi & Prediksi Cadangan Air:** Menghitung otomatis jumlah penyiraman (`wateringCount`), total durasi pompa aktif (`detik`), estimasi volume air terpakai (`~18 mL/detik`), serta estimasi sisa siklus siram dari level air wadah (`HC-SR04`), semuanya ikut terekam pada ekspor **CSV**.
+3. **Kalibrasi Probe Tanah *Zero-Code* 2-Tombol (NVS):** Pengguna cukup menekan tombol **`Set Kering (0%)`** dan **`Set Basah (100%)`** langsung dari HP (`POST /api/threshold?calibSoil=dry|wet|reset`); nilai `adcDry` dan `adcWet` langsung tersimpan permanen di Flash NVS tanpa *compile/upload* ulang kode Arduino.
 
 ### FR-03 Kendali Manual
 Mode MANUAL dipilih dari web atau Button1. Pompa, grow light, indikator suhu, dan buzzer mengikuti perintah pengguna (web atau Button2–4) hingga kembali ke AUTO. Proteksi pompa kering tetap berlaku.
@@ -267,9 +276,11 @@ flowchart TD
 
 ## 7. Jaringan Lokal & Kontrak REST API
 
-### A. Topologi
-- **Mode** `WIFI_AP_STA`: terhubung ke hotspot/router lokal sekaligus memancarkan AP cadangan `SmartGreenhouse-ESP32` (sandi `12345678`, IP `192.168.4.1`).
-- **Tanpa internet**: HP/laptop cukup satu jaringan dengan ESP32 atau langsung ke AP-nya.
+### A. Topologi & Ketahanan Edge-Resilient (Opsi 4)
+- **Mode** `WIFI_AP_STA` (STA-First → Pure AP Fallback): terhubung ke hotspot/router lokal sekaligus memancarkan AP cadangan `SmartGreenhouse-ESP32` (sandi `12345678`, IP `192.168.4.1`) lengkap dengan Captive Portal DNS.
+- **Akses Tanpa Hafal IP (`mDNS`):** mendukung **`http://greenhouse.local/`** di jaringan lokal, disertai kartu cetak meja demo ([kartu_akses_demo_meja.html](./kartu_akses_demo_meja.html)).
+- **Cloud Failure Backoff (Anti-Macet):** jika sinkronisasi Cloud Vercel gagal 3× berturut-turut saat internet mati, ESP32 otomatis menunda percobaan Cloud 30 detik agar layanan lokal, OLED, dan 4 tombol fisik tetap 100% responsif.
+- **Tanpa internet & tanpa HP:** seluruh otomasi, layar OLED 8 baris (Profil, VPD, Plant Health Score, status Pulse/Soak/Fault), 4 tombol fisik, dan penyimpanan Flash NVS berjalan mandiri.
 - **CORS** aktif (`Access-Control-Allow-Origin: *`, handler `OPTIONS`) agar file lokal dapat memanggil API.
 
 ### B. Endpoint (port 80)

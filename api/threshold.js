@@ -22,6 +22,12 @@ module.exports = async function handler(req, res) {
   const state = await loadState();
   let changed = false;
 
+  const calibSoilRaw = readParam(req, "calibSoil");
+  const calibAction = calibSoilRaw ? calibSoilRaw.trim().toLowerCase() : null;
+  if (calibAction === "dry" || calibAction === "wet" || calibAction === "reset") {
+    changed = true;
+  }
+
   const profileRaw = readParam(req, "profile");
   const profileKey = profileRaw ? profileRaw.trim().toUpperCase() : null;
   if (profileKey && PRESETS[profileKey]) {
@@ -107,6 +113,7 @@ module.exports = async function handler(req, res) {
       stopSoil: state.thresholds.stopSoil,
       minLight: state.thresholds.minLight,
       maxLightHours: state.thresholds.maxLightHours,
+      ...(calibAction ? { calibSoil: calibAction } : {}),
     };
     await saveState(state);
   }
