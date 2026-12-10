@@ -31,6 +31,7 @@ function defaultState() {
       lowTankAlert: false,
       rawLdr: 0,
       rawSoil: 0,
+      rawTankMm: 0,
     },
     actuators: {
       pump: false,
@@ -84,6 +85,8 @@ function defaultState() {
       estCyclesLeft: -1,
       soilAdcDry: 2900,
       soilAdcWet: 1200,
+      tankFullMm: 30,
+      tankEmptyMm: 180,
     },
     edge: {
       mdns: "greenhouse.local",
@@ -221,6 +224,7 @@ function buildPublicStatus(state) {
           lowTankAlert: false,
           rawLdr: 0,
           rawSoil: 0,
+          rawTankMm: 0,
         },
     actuators: state.actuators,
     thresholds: state.thresholds,

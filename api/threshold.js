@@ -28,6 +28,12 @@ module.exports = async function handler(req, res) {
     changed = true;
   }
 
+  const calibTankRaw = readParam(req, "calibTank");
+  const calibTankAction = calibTankRaw ? calibTankRaw.trim().toLowerCase() : null;
+  if (calibTankAction === "full" || calibTankAction === "empty" || calibTankAction === "reset") {
+    changed = true;
+  }
+
   const profileRaw = readParam(req, "profile");
   const profileKey = profileRaw ? profileRaw.trim().toUpperCase() : null;
   if (profileKey && PRESETS[profileKey]) {
@@ -114,6 +120,7 @@ module.exports = async function handler(req, res) {
       minLight: state.thresholds.minLight,
       maxLightHours: state.thresholds.maxLightHours,
       ...(calibAction ? { calibSoil: calibAction } : {}),
+      ...(calibTankAction ? { calibTank: calibTankAction } : {}),
     };
     await saveState(state);
   }

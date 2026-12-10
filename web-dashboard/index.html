@@ -122,7 +122,7 @@
             <div id="barTank" class="meter-fill tank" style="width: 0%"></div>
             <div id="markTank" class="meter-threshold" style="left: 15%"></div>
           </div>
-          <div id="noteTank" class="sensor-note mono">Proteksi pompa kering: &lt; 15% (pompa dipaksa OFF)</div>
+          <div id="noteTank" class="sensor-note mono">Proteksi pompa kering: &lt; 15% (pompa dipaksa OFF) &bull; Jarak: -- cm</div>
         </article>
       </div>
 
@@ -449,6 +449,19 @@ GET /api/status ...</pre>
               <button id="btnCalibDry" class="btn ghost btn-sm" type="button" disabled>Set Kering (0%)</button>
               <button id="btnCalibWet" class="btn ghost btn-sm" type="button" disabled>Set Basah (100%)</button>
               <button id="btnCalibReset" class="btn ghost btn-sm" type="button" disabled>Reset Default</button>
+            </div>
+          </div>
+
+          <!-- KALIBRASI ZERO-CODE LEVEL AIR HC-SR04 (NVS) -->
+          <div class="calib-box">
+            <div class="calib-head">
+              <h3>Kalibrasi Level Air HC-SR04 (NVS)</h3>
+              <span id="calibTankReadout" class="pin-code">Jarak: -- cm | Penuh: -- | Kosong: --</span>
+            </div>
+            <div class="calib-actions">
+              <button id="btnCalibTankFull" class="btn ghost btn-sm" type="button" disabled>Set Penuh (100%)</button>
+              <button id="btnCalibTankEmpty" class="btn ghost btn-sm" type="button" disabled>Set Kosong (0%)</button>
+              <button id="btnCalibTankReset" class="btn ghost btn-sm" type="button" disabled>Reset Default</button>
             </div>
           </div>
         </div>

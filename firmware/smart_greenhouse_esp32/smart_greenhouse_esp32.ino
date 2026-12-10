@@ -98,6 +98,8 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define PIN_TRIG          5    // Trigger Ultrasonik HC-SR04 (Level Air Wadah)
 #define PIN_ECHO          18   // Echo Ultrasonik HC-SR04 (Level Air Wadah)
 #define THRESH_MIN_TANK   15   // Batas minimum air wadah (%) untuk proteksi pompa kering
+#define TANK_DIST_FULL_MM  30  // Default jarak sensor ke air penuh 100% (3.0 cm)
+#define TANK_DIST_EMPTY_MM 180 // Default jarak sensor ke dasar wadah kosong 0% (18.0 cm)
 
 #define PIN_RELAY         19   // Relay 5V -> Saklar Pompa Air Irigasi (COM/NO)
 #define PIN_BUZZER        13   // Buzzer -> Alarm Kondisi Kritis
@@ -135,8 +137,8 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define MAX_DHT_FAIL_STREAK     3
 #define MAX_TANK_FAIL_STREAK    6     // 6 x 250 ms = 1.5 detik sebelum ditandai N/A
 
-// Timeout HC-SR04 2500 us (~42 cm, wadah hanya 15-20 cm -> blokir maks 2.5 ms!)
-#define SONAR_TIMEOUT_US        2500UL
+// Timeout HC-SR04 15000 us (~2.5 meter) agar echo tidak terpotong & tetap non-blocking
+#define SONAR_TIMEOUT_US        15000UL
 
 // Jadwal Dual-Rate Non-Blocking (ms)
 #define FAST_SENSOR_INTERVAL_MS 250UL   // Tanah, LDR, HC-SR04 & aktuator -> respons < 0.25 detik!
@@ -166,6 +168,7 @@ int     tankLevel     = 0;
 bool    lowTankAlert  = false;
 int     rawLdrAdc     = 0;
 int     rawSoilAdc    = 0;
+int     rawTankMm     = 0;
 bool    dhtValid      = false;
 bool    tankValid     = false;
 uint8_t dhtFailCount  = 0;
@@ -212,9 +215,11 @@ int   threshStopSoil     = 60;      // % (berhenti siram - histeresis agronomi)
 int   threshMinLight     = 35;      // %
 float threshMaxLightHrs  = 12.0f;   // jam terang maks / 24 jam sebelum fase gelap istirahat
 
-// Opsi 3: Kalibrasi Zero-Code Probe Tanah (tersimpan permanen di NVS) & Analitik Kesehatan
+// Opsi 3: Kalibrasi Zero-Code Probe Tanah & HC-SR04 (tersimpan di NVS) + Analitik
 int           soilAdcDry         = SOIL_ADC_DRY;
 int           soilAdcWet         = SOIL_ADC_WET;
+int           tankFullMm         = TANK_DIST_FULL_MM;
+int           tankEmptyMm        = TANK_DIST_EMPTY_MM;
 int           plantHealthScore   = 100;
 const char*   plantHealthGrade   = "A";
 const char*   plantHealthAdvice  = "Kondisi tanaman & iklim mikro optimal";
@@ -570,16 +575,16 @@ int readAdcFastTrimmed(uint8_t pin) {
   return (int)((sum - minVal - maxVal) / 3);
 }
 
-// 1 ping HC-SR04 per siklus 250 ms masuk ke ring buffer median 3-slot (max block <= 2.5 ms)
+// 1 ping HC-SR04 per siklus 250 ms masuk ke ring buffer median 3-slot (non-blocking)
 void sampleSonarNonBlocking() {
   digitalWrite(PIN_TRIG, LOW);
-  delayMicroseconds(2);
+  delayMicroseconds(4);
   digitalWrite(PIN_TRIG, HIGH);
   delayMicroseconds(10);
   digitalWrite(PIN_TRIG, LOW);
 
   unsigned long durationUs = pulseIn(PIN_ECHO, HIGH, SONAR_TIMEOUT_US);
-  if (durationUs > 100 && durationUs < SONAR_TIMEOUT_US) {
+  if (durationUs >= 120 && durationUs < SONAR_TIMEOUT_US) {
     int distMm = (int)((durationUs * 1715UL) / 10000UL);
     sonarRing[sonarWriteIdx] = distMm;
     sonarWriteIdx = (sonarWriteIdx + 1) % 3;
@@ -595,8 +600,11 @@ void sampleSonarNonBlocking() {
       else medianMm = c;
     }
 
-    int clampedMm = constrain(medianMm, 30, 180);
-    tankLevel     = constrain(map(clampedMm, 180, 30, 0, 100), 0, 100);
+    rawTankMm = medianMm;
+    int fullMm  = min(tankFullMm, tankEmptyMm - 20);
+    int emptyMm = max(tankEmptyMm, fullMm + 20);
+    int clampedMm = constrain(medianMm, fullMm, emptyMm);
+    tankLevel     = constrain(map(clampedMm, emptyMm, fullMm, 0, 100), 0, 100);
     tankValid     = true;
     tankFailCount = 0;
   } else {
@@ -604,6 +612,7 @@ void sampleSonarNonBlocking() {
     if (tankFailCount >= MAX_TANK_FAIL_STREAK) {
       tankValid  = false;
       tankLevel  = 0;
+      rawTankMm  = 0;
       sonarCount = 0;
     }
   }
@@ -709,9 +718,15 @@ void loadThresholdsFromNvs() {
   threshMaxLightHrs = prefs.getFloat("maxLightH", 12.0f);
   soilAdcDry        = prefs.getInt("adcDry", SOIL_ADC_DRY);
   soilAdcWet        = prefs.getInt("adcWet", SOIL_ADC_WET);
+  tankFullMm        = prefs.getInt("tankFull", TANK_DIST_FULL_MM);
+  tankEmptyMm       = prefs.getInt("tankEmpty", TANK_DIST_EMPTY_MM);
   if (abs(soilAdcDry - soilAdcWet) < 50) {
     soilAdcDry = SOIL_ADC_DRY;
     soilAdcWet = SOIL_ADC_WET;
+  }
+  if (tankEmptyMm - tankFullMm < 20) {
+    tankFullMm  = TANK_DIST_FULL_MM;
+    tankEmptyMm = TANK_DIST_EMPTY_MM;
   }
   if (threshStopSoil < threshMinSoil + HYST_SOIL_PCT) {
     threshStopSoil = constrain(threshMinSoil + 15, threshMinSoil + HYST_SOIL_PCT, 98);
@@ -746,7 +761,28 @@ void saveThresholdsToNvs() {
   if (prefs.getInt("adcWet", -1) != soilAdcWet) {
     prefs.putInt("adcWet", soilAdcWet);
   }
+  if (prefs.getInt("tankFull", -1) != tankFullMm) {
+    prefs.putInt("tankFull", tankFullMm);
+  }
+  if (prefs.getInt("tankEmpty", -1) != tankEmptyMm) {
+    prefs.putInt("tankEmpty", tankEmptyMm);
+  }
   prefs.end();
+}
+
+void applyTankCalibrationAction(const char* action) {
+  if (strcasecmp(action, "full") == 0) {
+    if (tankValid && rawTankMm >= 15 && (tankEmptyMm - rawTankMm) >= 20) {
+      tankFullMm = rawTankMm;
+    }
+  } else if (strcasecmp(action, "empty") == 0) {
+    if (tankValid && rawTankMm <= 2500 && (rawTankMm - tankFullMm) >= 20) {
+      tankEmptyMm = rawTankMm;
+    }
+  } else if (strcasecmp(action, "reset") == 0) {
+    tankFullMm  = TANK_DIST_FULL_MM;
+    tankEmptyMm = TANK_DIST_EMPTY_MM;
+  }
 }
 
 void applySoilCalibrationAction(const char* action) {
@@ -1337,7 +1373,8 @@ void sendStatusJson() {
       "\"tankLevel\":%s,"
       "\"lowTankAlert\":%s,"
       "\"rawLdr\":%d,"
-      "\"rawSoil\":%d"
+      "\"rawSoil\":%d,"
+      "\"rawTankMm\":%d"
     "},"
     "\"actuators\":{"
       "\"pump\":%s,"
@@ -1390,7 +1427,9 @@ void sendStatusJson() {
       "\"waterEstMl\":%d,"
       "\"estCyclesLeft\":%d,"
       "\"soilAdcDry\":%d,"
-      "\"soilAdcWet\":%d"
+      "\"soilAdcWet\":%d,"
+      "\"tankFullMm\":%d,"
+      "\"tankEmptyMm\":%d"
     "},"
     "\"edge\":{"
       "\"mdns\":\"greenhouse.local\","
@@ -1420,6 +1459,7 @@ void sendStatusJson() {
     lowTankAlert ? "true" : "false",
     rawLdrAdc,
     rawSoilAdc,
+    rawTankMm,
     pumpState ? "true" : "false",
     fanState ? "true" : "false",
     growLightState ? "true" : "false",
@@ -1461,6 +1501,8 @@ void sendStatusJson() {
     estCyclesLeft,
     soilAdcDry,
     soilAdcWet,
+    tankFullMm,
+    tankEmptyMm,
     mdnsActive ? "true" : "false",
     (unsigned int)cachedApClients,
     inCloudBackoff ? "true" : "false"
@@ -1549,7 +1591,7 @@ void syncToCloudIfEnabled() {
     "\"dhtValid\":%s,\"tankValid\":%s,\"soilPin\":%d,"
     "\"ackControlSeq\":%lu,\"ackThresholdSeq\":%lu,"
     "\"sensors\":{\"temperature\":%s,\"humidity\":%s,\"light\":%d,\"soil\":%d,"
-      "\"tankLevel\":%s,\"lowTankAlert\":%s,\"rawLdr\":%d,\"rawSoil\":%d},"
+      "\"tankLevel\":%s,\"lowTankAlert\":%s,\"rawLdr\":%d,\"rawSoil\":%d,\"rawTankMm\":%d},"
     "\"actuators\":{\"pump\":%s,\"fan\":%s,\"growLight\":%s,\"buzzer\":%s},"
     "\"thresholds\":{\"maxTemp\":%.1f,\"minSoil\":%d,\"stopSoil\":%d,\"minLight\":%d,\"maxLightHours\":%.1f},"
     "\"agronomy\":{\"profile\":\"%s\",\"vpd\":%s,\"vpdZone\":\"%s\",\"vpdOffset\":%d,"
@@ -1560,7 +1602,7 @@ void syncToCloudIfEnabled() {
       "\"soilGain\":%d,\"fault\":%s,\"faultReason\":\"%s\"},"
     "\"analytics\":{\"healthScore\":%d,\"healthGrade\":\"%s\",\"advice\":\"%s\","
       "\"wateringCount\":%u,\"pumpSecTotal\":%lu,\"waterEstMl\":%d,\"estCyclesLeft\":%d,"
-      "\"soilAdcDry\":%d,\"soilAdcWet\":%d},"
+      "\"soilAdcDry\":%d,\"soilAdcWet\":%d,\"tankFullMm\":%d,\"tankEmptyMm\":%d},"
     "\"edge\":{\"mdns\":\"greenhouse.local\",\"mdnsActive\":%s,\"apClients\":%u,\"cloudBackoff\":false,\"offlineReady\":true}}",
     cachedActiveIp, cachedApIp, AP_SSID, oledConnected ? "true" : "false",
     cachedRssi, millis() / 1000UL, (unsigned int)ESP.getFreeHeap(),
@@ -1568,7 +1610,7 @@ void syncToCloudIfEnabled() {
     dhtValid ? "true" : "false", tankValid ? "true" : "false", PIN_POT_SOIL,
     lastAckControlSeq, lastAckThreshSeq,
     tempStr, humStr, lightPercent, soilMoisture, tankStr,
-    lowTankAlert ? "true" : "false", rawLdrAdc, rawSoilAdc,
+    lowTankAlert ? "true" : "false", rawLdrAdc, rawSoilAdc, rawTankMm,
     pumpState ? "true" : "false", fanState ? "true" : "false",
     growLightState ? "true" : "false", buzzerState ? "true" : "false",
     threshMaxTemp, threshMinSoil, threshStopSoil, threshMinLight, threshMaxLightHrs,
@@ -1582,7 +1624,7 @@ void syncToCloudIfEnabled() {
     irrFaultLatched ? "true" : "false", irrFaultReason,
     plantHealthScore, plantHealthGrade, plantHealthAdvice,
     (unsigned int)wateringCount, pumpSecTotal, waterEstMl, estCyclesLeft,
-    soilAdcDry, soilAdcWet,
+    soilAdcDry, soilAdcWet, tankFullMm, tankEmptyMm,
     mdnsActive ? "true" : "false", (unsigned int)cachedApClients
   );
 
@@ -1634,6 +1676,9 @@ void syncToCloudIfEnabled() {
         lastAckThreshSeq = seq;
         if (extractJsonObjectField(sub, "calibSoil", val)) {
           applySoilCalibrationAction(val.c_str());
+        }
+        if (extractJsonObjectField(sub, "calibTank", val)) {
+          applyTankCalibrationAction(val.c_str());
         }
         bool hasPreset = false;
         if (extractJsonObjectField(sub, "profile", val)) {
@@ -1737,7 +1782,7 @@ void handleApiDebug() {
     "Threshold NVS   : minSoil=%d%% stop=%d%% | Efektif: <%d%% -> >=%d%%\n"
     "Fase Cahaya     : %.2f / %.1f jam (Rest=%s)\n"
     "drySoilLatched  : %s\n"
-    "Tank Level      : %s (lowTankAlert=%s)\n"
+    "Tank Level      : %s (%d mm | Full=%d mm Empty=%d mm | lowTankAlert=%s)\n"
     "pumpState       : %s | Reason: %s\n"
     "Pin Fisik       : RELAY(G%d)=%d (ACTIVE_LOW=%d) | LED3(G%d)=%d\n"
     "Tombol Fisik    : BTN1(33)=%d BTN2(25)=%d BTN3(14)=%d BTN4(12)=%d (ACTIVE_LOW=%d)\n"
@@ -1750,6 +1795,7 @@ void handleApiDebug() {
     lightExposureMs / 3600000.0f, threshMaxLightHrs, lightRestActive ? "YA" : "TIDAK",
     drySoilLatched ? "TRUE (KERING)" : "FALSE (LEMBAP)",
     tankBuf,
+    rawTankMm, tankFullMm, tankEmptyMm,
     lowTankAlert ? "TRUE" : "FALSE",
     pumpState ? "ON" : "OFF",
     pumpReason,
@@ -1805,6 +1851,10 @@ void handleApiThreshold() {
 
   if (extractParamValue("calibSoil", val)) {
     applySoilCalibrationAction(val.c_str());
+    didCalib = true;
+  }
+  if (extractParamValue("calibTank", val)) {
+    applyTankCalibrationAction(val.c_str());
     didCalib = true;
   }
 

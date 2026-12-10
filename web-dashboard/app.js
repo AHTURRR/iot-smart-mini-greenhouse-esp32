@@ -52,6 +52,7 @@
       humidity: null,
       light: null,
       rawSoil: null,
+      rawTankMm: null,
     },
     actuators: {
       pump: false,
@@ -105,6 +106,8 @@
       estCyclesLeft: -1,
       soilAdcDry: 2900,
       soilAdcWet: 1200,
+      tankFullMm: 30,
+      tankEmptyMm: 180,
     },
     edge: {
       mdns: "greenhouse.local",
@@ -202,6 +205,11 @@
     btnCalibDry: document.getElementById("btnCalibDry"),
     btnCalibWet: document.getElementById("btnCalibWet"),
     btnCalibReset: document.getElementById("btnCalibReset"),
+
+    calibTankReadout: document.getElementById("calibTankReadout"),
+    btnCalibTankFull: document.getElementById("btnCalibTankFull"),
+    btnCalibTankEmpty: document.getElementById("btnCalibTankEmpty"),
+    btnCalibTankReset: document.getElementById("btnCalibTankReset"),
 
     oledStatusTag: document.getElementById("oledStatusTag"),
     oledScreenPreview: document.getElementById("oledScreenPreview"),
@@ -336,6 +344,7 @@
     state.sensors.humidity = parseOptionalNumber(data.sensors.humidity);
     state.sensors.light = parseOptionalNumber(data.sensors.light);
     state.sensors.rawSoil = parseOptionalNumber(data.sensors.rawSoil);
+    state.sensors.rawTankMm = parseOptionalNumber(data.sensors.rawTankMm);
 
     if (data.actuators) {
       state.actuators.pump = Boolean(data.actuators.pump);
@@ -475,6 +484,8 @@
       state.analytics.estCyclesLeft = parseOptionalNumber(data.analytics.estCyclesLeft) ?? -1;
       state.analytics.soilAdcDry = parseOptionalNumber(data.analytics.soilAdcDry) ?? 2900;
       state.analytics.soilAdcWet = parseOptionalNumber(data.analytics.soilAdcWet) ?? 1200;
+      state.analytics.tankFullMm = parseOptionalNumber(data.analytics.tankFullMm) ?? 30;
+      state.analytics.tankEmptyMm = parseOptionalNumber(data.analytics.tankEmptyMm) ?? 180;
     }
 
     if (data.edge && typeof data.edge === "object") {
@@ -557,6 +568,8 @@
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       if (params.calibSoil) {
         pushEventLog(`Kalibrasi probe tanah (${params.calibSoil.toUpperCase()}) tersimpan permanen ke NVS.`, "NORMAL");
+      } else if (params.calibTank) {
+        pushEventLog(`Kalibrasi level air HC-SR04 (${params.calibTank.toUpperCase()}) tersimpan permanen ke NVS.`, "NORMAL");
       } else if (params.profile) {
         pushEventLog(`Profil tanaman diubah ke ${params.profile} (tersimpan di NVS).`, "NORMAL");
       } else {
@@ -1069,6 +1082,10 @@
       ag.vpdOffset !== 0
         ? `Ambang adaptif VPD: < ${effMin}% (${ag.vpdOffset > 0 ? "+" : ""}${ag.vpdOffset}%) -> stop >= ${effStop}%`
         : `Batas siram: < ${effMin}% -> stop >= ${effStop}%`;
+    el.noteTank.textContent =
+      isLive && showTank && s.rawTankMm
+        ? `Proteksi pompa kering: < 15% • Jarak HC-SR04: ${(s.rawTankMm / 10).toFixed(1)} cm`
+        : "Proteksi pompa kering: < 15% (pompa dipaksa OFF) • Jarak: -- cm";
     el.noteTemp.innerHTML = `Batas suhu tinggi: &gt; ${state.thresholds.maxTemp.toFixed(1)} &deg;C`;
     el.noteLight.textContent = ag.lightRestActive
       ? "Fase gelap istirahat aktif (kuota terang terpenuhi)"
@@ -1215,6 +1232,16 @@
     if (el.btnCalibDry) el.btnCalibDry.disabled = !isLive;
     if (el.btnCalibWet) el.btnCalibWet.disabled = !isLive;
     if (el.btnCalibReset) el.btnCalibReset.disabled = !isLive;
+
+    if (el.calibTankReadout) {
+      const distTxt = isLive && showTank && state.sensors.rawTankMm ? `${(state.sensors.rawTankMm / 10).toFixed(1)} cm` : "-- cm";
+      el.calibTankReadout.textContent = isLive
+        ? `Jarak: ${distTxt} | Penuh: ${(an.tankFullMm / 10).toFixed(1)} | Kosong: ${(an.tankEmptyMm / 10).toFixed(1)}`
+        : "Jarak: -- cm | Penuh: -- | Kosong: --";
+    }
+    if (el.btnCalibTankFull) el.btnCalibTankFull.disabled = !isLive || !showTank;
+    if (el.btnCalibTankEmpty) el.btnCalibTankEmpty.disabled = !isLive || !showTank;
+    if (el.btnCalibTankReset) el.btnCalibTankReset.disabled = !isLive;
 
     if (state.soilPin === 34) {
       el.soilSourceTag.textContent = "PROBE / GPIO 34";
@@ -1442,6 +1469,25 @@
     el.btnCalibReset.addEventListener("click", () => {
       if (!state.connected) return;
       sendEspThresholds({ calibSoil: "reset" });
+    });
+  }
+
+  if (el.btnCalibTankFull) {
+    el.btnCalibTankFull.addEventListener("click", () => {
+      if (!state.connected) return;
+      sendEspThresholds({ calibTank: "full" });
+    });
+  }
+  if (el.btnCalibTankEmpty) {
+    el.btnCalibTankEmpty.addEventListener("click", () => {
+      if (!state.connected) return;
+      sendEspThresholds({ calibTank: "empty" });
+    });
+  }
+  if (el.btnCalibTankReset) {
+    el.btnCalibTankReset.addEventListener("click", () => {
+      if (!state.connected) return;
+      sendEspThresholds({ calibTank: "reset" });
     });
   }
 

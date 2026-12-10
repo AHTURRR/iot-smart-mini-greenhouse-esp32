@@ -111,6 +111,8 @@ html,
 body {
   margin: 0;
   padding: 0;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 body {
@@ -135,11 +137,17 @@ body {
 
 .app-shell {
   max-width: 1320px;
+  width: 100%;
   margin: 0 auto;
   padding: 16px 20px 32px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.app-shell > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* ============================================================================
@@ -1335,16 +1343,42 @@ input:disabled {
 
 @media (max-width: 720px) {
   .app-shell {
-    padding: 12px 12px 24px;
+    padding: 10px 10px 24px;
     width: 100%;
-    overflow-x: clip;
+    max-width: 100%;
+    overflow-x: hidden;
+    gap: 10px;
+  }
+  .topbar,
+  .conn-bar,
+  .status-banner,
+  .telemetry-frame,
+  .panel {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
   }
   .topbar {
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
+    padding: 12px;
+    gap: 10px;
   }
   .brand {
     width: 100%;
+    align-items: flex-start;
+  }
+  .brand-copy,
+  .status-copy,
+  .conn-meta-left {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .topbar h1 {
+    font-size: 0.94rem;
+    line-height: 1.25;
+    word-break: break-word;
   }
   .topbar-right {
     width: 100%;
@@ -1355,6 +1389,7 @@ input:disabled {
   .meta-readouts {
     flex-wrap: wrap;
     gap: 8px;
+    min-width: 0;
   }
   .meta-cell {
     padding-left: 0;
@@ -1363,14 +1398,54 @@ input:disabled {
   .subtitle {
     white-space: normal;
   }
-  .esp-form,
-  .inline-field {
+  .conn-bar {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+  .esp-form {
     width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .inline-field {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
   }
   .esp-form input {
     flex: 1;
     min-width: 0;
-    width: auto;
+    width: 100%;
+  }
+  #btnConnectEsp {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .esp-form .btn {
+    width: 100%;
+    min-width: 0;
+    text-align: center;
+    padding: 8px 6px;
+    font-size: 0.74rem;
+    white-space: normal;
+  }
+  .status-banner {
+    padding: 11px 12px;
+    gap: 10px;
+  }
+  .status-left {
+    align-items: flex-start;
+    min-width: 0;
+    width: 100%;
+  }
+  .status-main {
+    font-size: 0.9rem;
+    word-break: break-word;
+  }
+  .mode-readout {
+    width: 100%;
+    text-align: center;
   }
   .sensor-grid-primary,
   .sensor-grid-secondary,
@@ -1380,7 +1455,27 @@ input:disabled {
   .profile-bar,
   .diagnostic-grid,
   .threshold-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sensor-head,
+  .agro-head,
+  .diag-head {
+    flex-wrap: wrap;
+  }
+  .sensor-cell,
+  .sensor-cell.featured,
+  .agro-cell {
+    padding: 12px 13px;
+    min-width: 0;
+  }
+  .sensor-value.featured-val {
+    font-size: 2.05rem;
+  }
+  .sensor-value {
+    font-size: 1.65rem;
+  }
+  .inline-state {
+    margin-left: 0;
   }
   .agro-cell {
     border-right: none;
@@ -1395,5 +1490,55 @@ input:disabled {
   }
   .sensor-grid-secondary .sensor-cell:last-child {
     border-bottom: none !important;
+  }
+  .panel {
+    padding: 12px 13px;
+  }
+  .canvas-wrap {
+    height: 220px;
+    padding: 6px;
+  }
+  .oled-screen {
+    font-size: 0.65rem;
+    line-height: 1.32;
+    padding: 8px 10px;
+    min-height: 120px;
+    max-width: 100%;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .actuator-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 9px;
+  }
+  .act-actions {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .act-toggle {
+    min-width: 96px;
+    flex: 1 1 auto;
+  }
+  .calib-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 7px;
+  }
+  .calib-actions .btn {
+    width: 100%;
+    min-width: 0;
+    text-align: center;
+    padding: 8px 6px;
+    font-size: 0.73rem;
+    white-space: normal;
+  }
+  .calib-actions .btn:last-child {
+    grid-column: 1 / -1;
+  }
+  .pin-code {
+    white-space: normal;
+    word-break: break-word;
   }
 }
