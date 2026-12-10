@@ -61,8 +61,8 @@
       buzzer: false,
     },
     thresholds: {
-      minSoil: 40,
-      stopSoil: 60,
+      minSoil: 30,
+      stopSoil: 45,
       maxTemp: 31.0,
       minLight: 35,
       maxLightHours: 12.0,
@@ -72,8 +72,8 @@
       vpd: null,
       vpdZone: "N/A",
       vpdOffset: 0,
-      effectiveMinSoil: 40,
-      effectiveStopSoil: 60,
+      effectiveMinSoil: 30,
+      effectiveStopSoil: 45,
       lightHours: 0,
       maxLightHours: 12.0,
       lightRestActive: false,
@@ -106,8 +106,8 @@
       estCyclesLeft: -1,
       soilAdcDry: 2900,
       soilAdcWet: 1200,
-      tankFullMm: 30,
-      tankEmptyMm: 180,
+      tankFullMm: 0,
+      tankEmptyMm: 160,
     },
     edge: {
       mdns: "greenhouse.local",
@@ -355,7 +355,7 @@
 
     if (data.thresholds && !isEditingThreshold) {
       state.thresholds.maxTemp = parseOptionalNumber(data.thresholds.maxTemp) ?? 31.0;
-      state.thresholds.minSoil = parseOptionalNumber(data.thresholds.minSoil) ?? 40;
+      state.thresholds.minSoil = parseOptionalNumber(data.thresholds.minSoil) ?? 30;
       state.thresholds.stopSoil =
         parseOptionalNumber(data.thresholds.stopSoil) ?? Math.min(98, state.thresholds.minSoil + 15);
       state.thresholds.minLight = parseOptionalNumber(data.thresholds.minLight) ?? 35;
@@ -484,8 +484,8 @@
       state.analytics.estCyclesLeft = parseOptionalNumber(data.analytics.estCyclesLeft) ?? -1;
       state.analytics.soilAdcDry = parseOptionalNumber(data.analytics.soilAdcDry) ?? 2900;
       state.analytics.soilAdcWet = parseOptionalNumber(data.analytics.soilAdcWet) ?? 1200;
-      state.analytics.tankFullMm = parseOptionalNumber(data.analytics.tankFullMm) ?? 30;
-      state.analytics.tankEmptyMm = parseOptionalNumber(data.analytics.tankEmptyMm) ?? 180;
+      state.analytics.tankFullMm = parseOptionalNumber(data.analytics.tankFullMm) ?? 0;
+      state.analytics.tankEmptyMm = parseOptionalNumber(data.analytics.tankEmptyMm) ?? 160;
     }
 
     if (data.edge && typeof data.edge === "object") {

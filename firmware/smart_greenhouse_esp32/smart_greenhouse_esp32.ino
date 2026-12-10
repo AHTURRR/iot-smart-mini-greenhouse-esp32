@@ -98,8 +98,8 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define PIN_TRIG          5    // Trigger Ultrasonik HC-SR04 (Level Air Wadah)
 #define PIN_ECHO          18   // Echo Ultrasonik HC-SR04 (Level Air Wadah)
 #define THRESH_MIN_TANK   15   // Batas minimum air wadah (%) untuk proteksi pompa kering
-#define TANK_DIST_FULL_MM  30  // Default jarak sensor ke air penuh 100% (3.0 cm)
-#define TANK_DIST_EMPTY_MM 180 // Default jarak sensor ke dasar wadah kosong 0% (18.0 cm)
+#define TANK_DIST_FULL_MM  0   // Default bibir wadah ke permukaan saat penuh (0 cm)
+#define TANK_DIST_EMPTY_MM 160 // Tinggi wadah 16 cm: jarak saat kosong (16 cm)
 
 #define PIN_RELAY         19   // Relay 5V -> Saklar Pompa Air Irigasi (COM/NO)
 #define PIN_BUZZER        13   // Buzzer -> Alarm Kondisi Kritis
@@ -128,7 +128,7 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define HYST_TANK_PCT           3     // Cut-off < 15%, pulih >= 18%
 #define HYST_LIGHT_PCT          3     // Grow light ON < minLight, OFF >= minLight + 3%
 #define HYST_TEMP_C             0.5f  // LED4 ON > maxTemp, OFF <= maxTemp - 0.5 C
-#define PULSE_ON_MS             5000UL // Fase siram aktif per siklus (5 detik)
+#define PULSE_ON_MS             1000UL // Siram singkat 1 detik agar media kecil tidak kebanjiran
 #define PULSE_SOAK_MS           5000UL // Fase jeda resap per siklus (5 detik)
 #define MAX_NO_GAIN_PULSES      3      // Maks 3 siklus tanpa kenaikan tanah -> kunci pompa (FAULT)
 #define MIN_SOIL_GAIN_PCT       3      // Kenaikan tanah minimal (%) agar dianggap air meresap
@@ -210,8 +210,8 @@ const char* pumpReason = "OFF: inisialisasi";
 // Ambang batas otomatis (Threshold) & Opsi 1 (Profil Tanaman + VPD + Fase Cahaya) - tersimpan di NVS
 char  plantProfile[12]   = "CABAI"; // "SELADA" | "CABAI" | "SUKULEN" | "CUSTOM"
 float threshMaxTemp      = 31.0f;   // C
-int   threshMinSoil      = 40;      // % (mulai siram)
-int   threshStopSoil     = 60;      // % (berhenti siram - histeresis agronomi)
+int   threshMinSoil      = 30;      // % (mulai siram)
+int   threshStopSoil     = 45;      // % (berhenti siram - histeresis agronomi)
 int   threshMinLight     = 35;      // %
 float threshMaxLightHrs  = 12.0f;   // jam terang maks / 24 jam sebelum fase gelap istirahat
 
@@ -232,8 +232,8 @@ bool          prevPumpForCount   = false;
 float       vpdKpa            = 0.0f;
 const char* vpdZone           = "N/A"; // "LOW_HUMID" | "IDEAL" | "HIGH_STRESS" | "N/A"
 int         vpdOffsetPct      = 0;     // -3%, 0%, atau +5%
-int         effectiveMinSoil  = 40;
-int         effectiveStopSoil = 60;
+int         effectiveMinSoil  = 30;
+int         effectiveStopSoil = 45;
 unsigned long lightDayStartMs = 0;
 unsigned long lightExposureMs = 0;
 unsigned long lastLightTrackMs = 0;
@@ -684,8 +684,8 @@ void applyPlantProfilePreset(const char* name) {
     threshMaxLightHrs = 14.0f;
   } else if (strcasecmp(name, "CABAI") == 0) {
     strcpy(plantProfile, "CABAI");
-    threshMinSoil     = 40;
-    threshStopSoil    = 60;
+    threshMinSoil     = 30;
+    threshStopSoil    = 45;
     threshMaxTemp     = 31.0f;
     threshMinLight    = 35;
     threshMaxLightHrs = 12.0f;
@@ -712,8 +712,8 @@ void loadThresholdsFromNvs() {
     strcpy(plantProfile, "CABAI");
   }
   threshMaxTemp     = prefs.getFloat("maxTemp", 31.0f);
-  threshMinSoil     = prefs.getInt("minSoil", 40);
-  threshStopSoil    = prefs.getInt("stopSoil", 60);
+  threshMinSoil     = prefs.getInt("minSoil", 30);
+  threshStopSoil    = prefs.getInt("stopSoil", 45);
   threshMinLight    = prefs.getInt("minLight", 35);
   threshMaxLightHrs = prefs.getFloat("maxLightH", 12.0f);
   soilAdcDry        = prefs.getInt("adcDry", SOIL_ADC_DRY);
@@ -1147,7 +1147,7 @@ void evaluateSystemLogic() {
   } else if (irrPhase == IRR_PULSING) {
     pumpReason = highVpdStress
                    ? "ON: PULSE SIRAM adaptif VPD tinggi (+5%)"
-                   : "ON: PULSE SIRAM aktif (5 detik)";
+                   : "ON: PULSE SIRAM aktif (1 detik)";
   } else if (irrPhase == IRR_SOAKING) {
     pumpReason = "OFF: JEDA RESAP 5 detik (verifikasi closed-loop)";
   } else {

@@ -15,7 +15,7 @@ module.exports = async function handler(req, res) {
 
   const PRESETS = {
     SELADA: { minSoil: 55, stopSoil: 72, maxTemp: 29.0, minLight: 45, maxLightHours: 14.0 },
-    CABAI: { minSoil: 40, stopSoil: 60, maxTemp: 31.0, minLight: 35, maxLightHours: 12.0 },
+    CABAI: { minSoil: 30, stopSoil: 45, maxTemp: 31.0, minLight: 35, maxLightHours: 12.0 },
     SUKULEN: { minSoil: 20, stopSoil: 35, maxTemp: 34.0, minLight: 30, maxLightHours: 10.0 },
   };
 
