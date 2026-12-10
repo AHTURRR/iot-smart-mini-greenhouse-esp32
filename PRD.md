@@ -9,7 +9,7 @@
 | :--- | :--- |
 | **Judul Project** | Sistem Penyiraman Tanaman Otomatis dan Pemantauan Mini Greenhouse Berbasis ESP32 dan Antarmuka Web Lokal |
 | **Tema (Poin B.1 soal)** | Penyiraman tanaman otomatis + monitoring iklim mikro mini greenhouse |
-| **Versi Dokumen** | `v2.0` (menggantikan v1.0 yang masih memuat servo, PIR, MQ-2) |
+| **Versi Dokumen** | `v3.0` (prototipe mini greenhouse dengan atap servo) |
 | **Konteks** | Project Akhir UAS Internet of Things (IoT) |
 | **Bentuk Pengerjaan** | Kelompok |
 | **Batas Pengumpulan** | 13 Desember 2026 (https://forms.gle/zSMZjjftbosrUN1Q6) |
@@ -18,9 +18,9 @@
 | **Antarmuka** | Web Dashboard lokal (HTML/CSS/JS offline) + web server tertanam di ESP32 (port 80) |
 
 ### Ringkasan Eksekutif
-Sistem ini menyiram tanaman kecil secara otomatis berdasarkan **kelembapan tanah** dan **ketersediaan air** di wadah, sambil memantau **suhu**, **kelembapan udara**, dan **cahaya** di sekitar tanaman. ESP32 mengirim data lewat **Wi-Fi lokal (tanpa internet)** ke halaman web di HP/laptop. Pengguna dapat memantau dan mengendalikan sistem secara **AUTO** maupun **MANUAL** dari web atau 4 tombol fisik pada board.
+Sistem ini menjadi prototipe mini greenhouse: ESP32 memantau kelembapan tanah, level air, suhu, kelembapan udara, dan cahaya; mengendalikan pompa; serta membuka/menutup atap mini dengan servo. Atap bergerak otomatis berdasarkan intensitas cahaya LDR atau dikendalikan manual dari dashboard. Data dapat dipantau lewat Wi-Fi lokal dari HP/laptop tanpa internet.
 
-Prototipe awal sengaja dibuat **sederhana dan hemat alat**: Trainer Kit yang sudah ada, diperluas dengan **breadboard + kabel jumper** ke **satu pot tanaman kecil** dan **satu gelas air**. **Servo tidak dipakai.**
+Prototipe menggunakan Trainer Kit, breadboard, satu pot kecil, wadah air setinggi sekitar 16 cm, pompa mini, dan rangka mini greenhouse dengan atap berengsel yang digerakkan servo. Sistem dapat didemokan lebih dahulu dalam mode simulasi melalui indikator dan dashboard.
 
 ---
 
@@ -35,16 +35,35 @@ Penyiraman manual sering terlambat, berlebihan, atau terlupa, sehingga tanaman l
 3. Bagaimana menampilkan data dan mengendalikan sistem dari HP/laptop lewat Wi-Fi lokal tanpa internet?
 
 ### C. Tujuan
-1. Membangun prototipe penyiraman otomatis berbasis kelembapan tanah dan level air.
-2. Menyajikan data sensor (beserta satuan) dan status sistem lewat web yang memperbarui diri otomatis.
-3. Menyediakan kendali AUTO/MANUAL dari web dan tombol fisik.
-4. Menghasilkan prototipe, kode, dan laporan yang siap didemokan dan dinilai.
+1. Membuat miniatur greenhouse yang menunjukkan bagaimana sensor, pengendali, dashboard, dan aktuator bekerja sebagai satu sistem IoT.
+2. Menyiram media tanam kecil berdasarkan kelembapan tanah dengan pulsa singkat, jeda resap, dan perlindungan saat air wadah rendah.
+3. Menggerakkan atap mini menggunakan servo agar paparan cahaya dapat diatur otomatis berdasarkan LDR serta secara manual dari dashboard.
+4. Memantau lima parameter lingkungan dari web lokal dan OLED serta menyediakan mode AUTO/MANUAL.
+5. Menyediakan prototipe edukasi yang bisa diuji per komponen dan didemokan tanpa layanan internet.
+
+### D. Gambaran Sistem dan Alur Penggunaan
+Prototipe merepresentasikan greenhouse skala meja, bukan greenhouse produksi. Satu pot berada di dalam rangka ringan; probe ditanam di media, DHT11 ditempatkan dekat tanaman, LDR menghadap area cahaya yang masuk, dan HC-SR04 menghadap permukaan air di wadah. Pompa mengambil air dari wadah dan menyalurkannya melalui selang ke pot. Servo membuka atau menutup panel atap berengsel.
+
+Alur kerjanya:
+1. ESP32 mulai membaca sensor dan membuat jaringan Wi-Fi lokal. Pengguna membuka dashboard dari HP/laptop melalui alamat ESP32.
+2. Dashboard menampilkan nilai sensor, waktu pembaruan, mode operasi, status air, status pompa, dan status atap. OLED memberi ringkasan di perangkat.
+3. Pada AUTO, kelembapan tanah memicu pompa hanya jika tanah melewati ambang kering dan air cukup. Pompa menyala selama 1 detik, lalu OFF selama 5 detik agar air meresap dan sensor dapat membaca perubahan sebelum pulsa berikutnya.
+4. Pada AUTO atap, LDR menentukan permintaan buka/tutup dengan dua ambang yang memiliki histeresis. Servo hanya bergerak ke posisi target, bukan berputar terus-menerus.
+5. Pada MANUAL, operator menguji aktuator dari dashboard atau tombol yang tersedia. Proteksi air rendah tetap memblokir pompa; perintah atap tetap dibatasi sudutnya.
+6. Jika sensor gagal dibaca, sistem menandai datanya tidak valid dan menghindari keputusan otomatis berisiko berdasarkan nilai yang hilang.
+
+### E. Batas dan Asumsi Prototipe
+- Tinggi wadah nominal 16 cm adalah tinggi fisik wadah. Persentase level air harus dikalibrasi berdasarkan jarak aktual HC-SR04 ke permukaan saat penuh dan saat batas minimum; tinggi wadah saja tidak menentukan jarak sensor.
+- Persentase kelembapan tanah merupakan hasil kalibrasi probe pada media yang dipakai. Angka tersebut indikator relatif untuk pot ini, bukan pengukuran kadar air universal.
+- LDR membaca intensitas relatif di lokasi pemasangan. Ambang buka/tutup perlu ditentukan dengan mencoba kondisi cahaya nyata; logika ini tidak mengukur kebutuhan fotosintesis secara presisi.
+- Servo mengatur panel atap ringan untuk demonstrasi. Rangka tidak tahan hujan/angin dan prototipe bukan perangkat luar ruang.
+- Simulasi tanpa pompa/servo nyata hanya boleh menyatakan status perintah atau indikator LED; jangan menyebut gerakan atau aliran air fisik telah terjadi.
 
 ### D. Cakupan
 | Kategori | Isi |
 | :--- | :--- |
-| **Goals (dalam cakupan)** | 5 parameter inti: kelembapan tanah (%), level air wadah (%), suhu (°C), kelembapan udara (% RH), cahaya (%). Pompa via relay, grow light (LED2), indikator suhu tinggi (LED4), alarm (Buzzer + LED1), AUTO/MANUAL, threshold tersimpan NVS, web + OLED. |
-| **Non-Goals (sengaja dikeluarkan)** | Servo SG90 / ventilasi mekanis (`ENABLE_SERVO = false`); PIR, MQ-2, dan BME280 dari alur utama, tampilan, dan laporan. Pin GPIO 34 dibebaskan untuk probe tanah. |
+| **Goals (dalam cakupan)** | Lima parameter sensor, pompa via relay, atap mini bergerak via servo, grow light (LED2), indikator suhu tinggi (LED4), alarm, mode AUTO/MANUAL, konfigurasi tersimpan NVS, dashboard web dan OLED. |
+| **Non-Goals (sengaja dikeluarkan)** | PIR, MQ-2, dan BME280. Prototipe meja ini tidak mengklaim kendali suhu presisi atau ketahanan cuaca. |
 | **Anti-Goals** | Tidak boleh ada angka, kartu, atau tombol di dashboard/laporan yang perangkat fisiknya tidak dipakai saat demo. Tidak mengklaim hasil uji lapangan yang belum dilakukan. |
 
 ---
@@ -57,7 +76,7 @@ Penyiraman manual sering terlambat, berlebihan, atau terlupa, sehingga tanaman l
 | **B.1** | ESP32 + tema (penyiraman tanaman otomatis) | Tema persis disebut dalam soal |
 | **B.2** | Terhubung jaringan lokal; internet tidak wajib | Mode `WIFI_AP_STA`: hotspot HP + AP mandiri `SmartGreenhouse-ESP32` (`192.168.4.1`) |
 | **B.3** | Antarmuka web/Android, data tampil dan update otomatis | Web dashboard polling `/api/status` tiap 2 detik |
-| **B.4** | Aktuator: jelaskan mekanisme otomatis/lewat antarmuka | Pompa (relay), grow light, indikator suhu, alarm; AUTO berbasis sensor, MANUAL via web/tombol |
+| **B.4** | Aktuator: jelaskan mekanisme otomatis/lewat antarmuka | Pompa (relay), servo atap, grow light, indikator suhu, alarm; AUTO berbasis sensor dan MANUAL via web/tombol |
 | **B.5** | Judul, nilai + satuan, status sistem, waktu update/indikator koneksi | Header judul, 5 kartu sensor + satuan, banner status berwarna, jam "Pembaruan Terakhir" + badge koneksi |
 | **C.1** | Prototipe berfungsi | Trainer Kit + breadboard + pot tanaman + gelas air |
 | **C.2** | Kode ESP32 + web | `firmware/.../smart_greenhouse_esp32.ino`, `web-dashboard/` |
@@ -90,6 +109,7 @@ Penyiraman manual sering terlambat, berlebihan, atau terlupa, sehingga tanaman l
 | LED3 hijau | 26 | Indikator pompa aktif |
 | LED2 kuning | 2 | Grow light / indikator cahaya kurang |
 | LED4 biru | 27 | Indikator suhu tinggi (pengganti servo) |
+| Servo SG90 eksternal | GPIO 23 | Membuka dan menutup atap mini greenhouse |
 | LED1 merah + Buzzer | 4 / 13 | Alarm kondisi kritis |
 | Button1–4 | 33 / 25 / 14 / 12 | Mode AUTO/MANUAL, grow light, pompa, indikator suhu |
 | OLED 0.96" SSD1306 | SDA 21, SCL 22 | Tampilan lokal: IP, sensor, status |
@@ -106,6 +126,9 @@ Penyiraman manual sering terlambat, berlebihan, atau terlupa, sehingga tanaman l
 | Probe soil moisture (kapasitif) | 1 | Ke GPIO 34 |
 | Pompa celup mini 5V + selang | 1 (opsional) | Dihubungkan lewat COM-NO relay |
 | LED + resistor 220 Ω | 1 (opsional) | Grow light tambahan di GPIO 2 |
+| Servo SG90 + engsel/linkage | 1 | Penggerak atap ringan |
+| Catu 5 V untuk servo | 1 | Disarankan terpisah dari ESP32; GND disatukan |
+| Rangka mini greenhouse | 1 | Rangka ringan dengan atap berengsel |
 
 **Dua mode kesiapan alat**
 - **Mode A (lengkap):** probe tanah di GPIO 34 + pompa mini. Penyiraman nyata.
@@ -114,7 +137,7 @@ Penyiraman manual sering terlambat, berlebihan, atau terlupa, sehingga tanaman l
 ### C. Komponen yang Dinonaktifkan
 | Komponen | Alasan |
 | :--- | :--- |
-| Servo SG90 (GPIO 23) | Belum ada bangunan/ventilasi mekanis; diganti LED4. `ENABLE_SERVO = false`. |
+| Servo SG90 (GPIO 23) | Digunakan untuk atap; LED4 tetap menjadi indikator suhu tinggi. |
 | PIR (GPIO 34) | Tidak relevan; pin dipakai probe tanah. |
 | MQ-2 (GPIO 36), BME280 | Di luar konteks penyiraman. |
 | 7-segment | Digantikan OLED. |
@@ -153,6 +176,8 @@ flowchart LR
     RELAY --> PUMP
     ESP --> LED2
     ESP --> LED4
+    ESP --> SERVO[Servo GPIO 23]
+    SERVO --> ROOF[Atap berengsel mini greenhouse]
     ESP --> BUZZ
     ESP --> OLED
     ESP <-->|"Wi-Fi lokal, HTTP JSON"| WEB
@@ -167,14 +192,17 @@ flowchart LR
 | HC-SR04 | Trig 5 / Echo 18 | VCC 5V, GND |
 | Pompa mini | GPIO 19 (relay) | 5V ke COM, NO ke pompa (+), pompa (−) ke GND |
 | Grow light | GPIO 2 | Resistor 220 Ω ke LED (+), LED (−) ke GND |
+| Servo atap | GPIO 23 (sinyal) | Servo V+ dari catu 5 V yang memadai; GND servo dan ESP32 disatukan |
 | LDR | GPIO 39 | Tetap di board |
 
 ### C. Aturan Teknis
 1. Semua sensor analog wajib di **ADC1** (GPIO 32–39); ADC2 tidak bisa dipakai saat Wi-Fi aktif.
 2. Memakai probe di GPIO 34: set `PIN_POT_SOIL` ke `34`. Probe kapasitif umumnya bernilai tinggi saat kering, jadi set `POT_INVERTED true`.
-3. Firmware memetakan jarak HC-SR04 3–18 cm menjadi 100%–0% level air; gunakan wadah sekitar 15–20 cm.
-4. Bila pompa ditenagai powerbank terpisah, **satukan GND** dengan board. Jika board reset saat pompa menyala, pisahkan sumber daya pompa.
-5. Jangan menekan Button4 (GPIO 12, pin strapping) saat upload atau boot.
+3. Kalibrasi wadah air 16 cm: ukur jarak sensor ke permukaan saat penuh dan kosong; simpan titik penuh/kosong dari dashboard. Jarak sensor tidak selalu sama dengan tinggi wadah jika sensor dipasang di atas bibir wadah.
+4. Jangan memberi daya servo dari pin 3V3 ESP32. Gunakan catu 5 V dengan arus memadai untuk servo dan satukan GND; uji mekanisme tanpa beban terlebih dahulu.
+5. Batasi sudut servo secara mekanis dan di firmware agar atap tidak menekan rangka. Gunakan linkage ringan, hindari jari pada engsel, dan jangan paksa servo mencapai mechanical stop.
+6. Jika pompa atau servo membuat ESP32 reset, pisahkan catu beban dan satukan GND dengan board.
+7. Jangan menekan Button4 (GPIO 12, pin strapping) saat upload atau boot.
 
 ### D. Desain 3D
 - [Meja rangkaian utuh Mode A](docs/assets/desain_3d_prototipe_tanaman_kecil.png)
@@ -218,6 +246,8 @@ Threshold awal tersimpan permanen di Flash NVS (`<Preferences.h>`). Pengguna dap
 1. **Penyiraman *Closed-Loop* (*Pulse & Soak*) + *Self-Diagnostic*:** Saat `soil < effectiveMinSoil` **dan** `tankLevel >= 15%`, pompa menyiram bertahap (**5 detik `PULSING`** → **5 detik `SOAKING` / jeda resap**) hingga `soil >= effectiveStopSoil`. Jika setelah **3 siklus berturut-turut** kelembapan tanah tidak naik minimal **`+3%`**, sistem otomatis mengunci pompa (**`FAULT-LOCK`**) dan membunyikan alarm **`ANOMALI IRIGASI - Cek Selang / Pompa / Probe`** (bisa di-reset lewat tombol **`Reset Anomali`** di HP atau ganti mode).
 2. **Proteksi pompa kering:** `tankLevel < 15%` → pompa dipaksa OFF, alarm aktif.
 3. **Grow light & Fase Cahaya Harian:** `light < minLight` → LED2 ON, **kecuali** akumulasi jam terang 24 jam sudah mencapai kuota profil (`lightRestActive = true` agar tanaman punya fase gelap istirahat).
+4. **Atap otomatis:** saat mode AUTO, cahaya di bawah ambang buka yang dapat diatur (`roofOpenBelow`, nilai awal 35%) membuka atap ke sudut terbatas yang dikonfigurasi; cahaya di atas ambang tutup (`roofCloseAbove`, nilai awal 45%) menutup atap. Selisih ambang mencegah servo bolak-balik ketika nilai LDR berfluktuasi. Jika sensor cahaya tidak valid, servo mempertahankan posisi terakhir dan dashboard menandai sensor tidak tersedia.
+5. **Prioritas keselamatan:** atap memiliki posisi aman saat boot (tertutup, setelah servo diinisialisasi) dan batas sudut terbuka/tertutup yang dapat dikonfigurasi. Manual override dari dashboard mengalihkan kontrol atap ke MANUAL sampai pengguna memilih AUTO kembali. Data sensor suhu tetap ditampilkan; aksi atap berbasis cahaya pada versi prototipe, bukan klaim ventilasi suhu.
 4. **Suhu tinggi:** `temperature > maxTemp` → LED4 ON.
 5. **Alarm kritis:** `(soil < effectiveMinSoil dan tankLevel < 15%)`, atau `temperature >= maxTemp + 2`, atau `(temperature > maxTemp dan soil < effectiveMinSoil)` → Buzzer + LED1 ON.
 
@@ -232,6 +262,12 @@ Threshold awal tersimpan permanen di Flash NVS (`<Preferences.h>`). Pengguna dap
 
 ### FR-03 Kendali Manual
 Mode MANUAL dipilih dari web atau Button1. Pompa, grow light, indikator suhu, dan buzzer mengikuti perintah pengguna (web atau Button2–4) hingga kembali ke AUTO. Proteksi pompa kering tetap berlaku.
+
+### FR-03A Kendali Atap Mini Greenhouse
+- Servo GPIO 23 menggerakkan atap ringan melalui engsel/linkage. Dashboard menampilkan mode atap (`AUTO`/`MANUAL`) dan status (`TERBUKA`, `TERTUTUP`, `BERGERAK`).
+- Pada AUTO, LDR memakai dua ambang dengan histeresis: cahaya rendah meminta atap terbuka agar cahaya masuk; cahaya tinggi meminta atap tertutup untuk mengurangi paparan langsung. Ambang awal 35%/45% perlu dikalibrasi pada miniatur.
+- Dashboard menyediakan tombol Buka, Tutup, dan AUTO. Perintah manual menahan posisi target sampai AUTO diaktifkan kembali.
+- Batasi sudut buka/tutup dan beri jeda minimum antarperintah. Jika LDR tidak valid, pertahankan posisi terakhir. Uji servo tanpa beban sebelum memasang atap ringan.
 
 ### FR-04 Status Kondisi Sistem
 
@@ -365,7 +401,11 @@ Button1 mode AUTO/MANUAL; Button2 grow light; Button3 pompa; Button4 indikator s
 | TC-05 | D.2, D.5 | Kurangi air gelas hingga < 15% saat tanah kering | Pompa tidak menyala, buzzer + LED1 aktif, status kritis air habis |
 | TC-06 | D.2, D.5 | Tutup LDR | Cahaya < 35%, LED2 menyala |
 | TC-07 | D.2, D.5 | Hangatkan DHT11 hingga > 31 °C | LED4 menyala, status suhu tinggi; ≥ 33 °C atau suhu tinggi + tanah kering → alarm kritis |
-| TC-08 | D.4, B.4 | MANUAL lalu tekan tombol web / Button2–4 | Aktuator merespons; tampilan web sama dengan kondisi fisik |
+| TC-08 | D.4, B.4 | MANUAL lalu kendalikan aktuator melalui web/tombol | Aktuator merespons; tampilan web sama dengan kondisi fisik |
+| TC-09 | D.2, D.5 | Ubah cahaya LDR melewati ambang buka/tutup | Servo menggerakkan atap sesuai ambang tanpa bolak-balik di sekitar ambang |
+| TC-10 | D.4, B.4 | Tekan Buka/Tutup atap dalam mode MANUAL | Atap mengikuti perintah dalam batas sudut dan dashboard menampilkan status benar |
+| TC-11 | D.5 | Buat pembacaan LDR tidak valid | Servo mempertahankan posisi terakhir dan sensor ditandai tidak valid |
+| TC-12 | D.5 | Uji servo tanpa beban lalu dengan atap ringan | ESP32 tidak reset; servo/linkage bergerak bebas tanpa tertahan |
 
 ### B. Checklist Pengumpulan
 
