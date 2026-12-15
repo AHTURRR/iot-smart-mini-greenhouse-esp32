@@ -1462,14 +1462,15 @@
 
   if (el.inpRoofDeg) {
     let roofSendTimer = null;
-    const commitRoofDeg = () => {
-      if (roofSendTimer) {
-        clearTimeout(roofSendTimer);
-        roofSendTimer = null;
-      }
-      isEditingRoofDeg = false;
+    let lastRoofSentAt = 0;
+    let lastRoofSentDeg = -1;
+
+    const sendRoofDegNow = (force = false) => {
       if (!state.connected || el.inpRoofDeg.disabled) return;
       const deg = Math.max(0, Math.min(90, parseInt(el.inpRoofDeg.value, 10) || 0));
+      if (!force && deg === lastRoofSentDeg) return;
+      lastRoofSentDeg = deg;
+      lastRoofSentAt = Date.now();
       state.actuators.roofDeg = deg;
       state.actuators.roofOpen = deg > 0;
       state.actuators.fan = deg > 0;
@@ -1480,9 +1481,12 @@
       isEditingRoofDeg = true;
     };
     const endRoofEdit = () => {
-      if (isEditingRoofDeg && !roofSendTimer) {
-        isEditingRoofDeg = false;
+      if (roofSendTimer) {
+        clearTimeout(roofSendTimer);
+        roofSendTimer = null;
       }
+      sendRoofDegNow(false);
+      isEditingRoofDeg = false;
     };
 
     el.inpRoofDeg.addEventListener("pointerdown", startRoofEdit);
@@ -1495,13 +1499,28 @@
     el.inpRoofDeg.addEventListener("input", () => {
       isEditingRoofDeg = true;
       if (el.roofDegVal) el.roofDegVal.textContent = `${el.inpRoofDeg.value}°`;
-      if (roofSendTimer) clearTimeout(roofSendTimer);
-      roofSendTimer = setTimeout(() => {
-        roofSendTimer = null;
-        commitRoofDeg();
-      }, 220);
+      const elapsed = Date.now() - lastRoofSentAt;
+      if (elapsed >= 60) {
+        if (roofSendTimer) {
+          clearTimeout(roofSendTimer);
+          roofSendTimer = null;
+        }
+        sendRoofDegNow(false);
+      } else if (!roofSendTimer) {
+        roofSendTimer = setTimeout(() => {
+          roofSendTimer = null;
+          sendRoofDegNow(false);
+        }, 60 - elapsed);
+      }
     });
-    el.inpRoofDeg.addEventListener("change", commitRoofDeg);
+    el.inpRoofDeg.addEventListener("change", () => {
+      if (roofSendTimer) {
+        clearTimeout(roofSendTimer);
+        roofSendTimer = null;
+      }
+      sendRoofDegNow(true);
+      isEditingRoofDeg = false;
+    });
   }
 
   [el.inpMinSoil, el.inpMaxTemp, el.inpMinLight].forEach((input) => {
