@@ -127,6 +127,9 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (0-90 deg)
 #define ROOF_CLOSED_DEG         0     // Sudut atap tertutup penuh (0 deg)
 #define ROOF_OPEN_DEG           90    // Sudut atap terbuka penuh saat suhu > maxTemp (90 deg)
+#define ROOF_STEP_DEG           1     // Gerak halus 1 derajat per langkah (sedikit demi sedikit)
+#define ROOF_STEP_INTERVAL_MS   25UL  // Jeda 25 ms per 1 deg (~2.25 detik untuk 0 <-> 90 deg)
+#define ROOF_SETTLE_MS          250UL // Tahan PWM sebentar setelah sampai target sebelum detach
 
 // Deadband (Hysteresis) & Closed-Loop Pulse-Soak Irrigation (Anti-Chattering)
 #define HYST_SOIL_PCT           3      // Minimum deadband tanah (%)
@@ -274,6 +277,7 @@ bool growLightState = false; // LED2 Kuning (2)
 bool buzzerState    = false; // Buzzer (13) + LED1 Merah (4)
 bool roofAutoMode   = true;
 bool roofOpen       = false;
+int roofCurrentDeg  = ROOF_CLOSED_DEG;
 int roofTargetDeg   = ROOF_CLOSED_DEG;
 int lastServicedRoofDeg = -1;
 unsigned long roofLastMoveMs = 0;
@@ -543,7 +547,7 @@ inline void writeLed(uint8_t pin, bool on) {
   digitalWrite(pin, LED_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW));
 }
 
-// Generate rock-solid hardware 50 Hz LEDC PWM (500-2400 us) while moving, then detach to prevent buzz.
+// Gerakkan servo sedikit demi sedikit (1 deg per ROOF_STEP_INTERVAL_MS) memakai LEDC 50 Hz
 void moveRoofServo(int targetDeg) {
   if (!ENABLE_SERVO) return;
   targetDeg = constrain(targetDeg, ROOF_CLOSED_DEG, ROOF_OPEN_DEG);
@@ -551,28 +555,51 @@ void moveRoofServo(int targetDeg) {
   roofOpen = (targetDeg > ROOF_CLOSED_DEG);
 }
 
+void writeRoofServoAngle(int deg) {
+  int pulseUs = 500 + (constrain(deg, 0, 180) * 1900L) / 180;
+  uint32_t duty = (uint32_t)((pulseUs * 16384L) / 20000L);
+  ledcWrite(PIN_ROOF_SERVO, duty);
+}
+
 void serviceRoofServo() {
   static bool pwmAttached = false;
-  static unsigned long moveStartedMs = 0;
+  static unsigned long lastStepMs = 0;
+  static unsigned long reachedTargetMs = 0;
+  static bool waitingSettle = false;
   unsigned long now = millis();
   if (!ENABLE_SERVO) return;
-  if (roofTargetDeg != lastServicedRoofDeg) {
-    lastServicedRoofDeg = roofTargetDeg;
-    int pulseUs = 500 + (roofTargetDeg * 1900L) / 180;
-    uint32_t duty = (uint32_t)((pulseUs * 16384L) / 20000L);
+
+  bool needInitialAlign = (lastServicedRoofDeg < 0);
+  if (needInitialAlign || roofCurrentDeg != roofTargetDeg) {
+    if (needInitialAlign) {
+      lastServicedRoofDeg = roofCurrentDeg;
+    } else if (now - lastStepMs < ROOF_STEP_INTERVAL_MS) {
+      return;
+    } else if (roofCurrentDeg < roofTargetDeg) {
+      roofCurrentDeg = min(roofTargetDeg, roofCurrentDeg + ROOF_STEP_DEG);
+    } else {
+      roofCurrentDeg = max(roofTargetDeg, roofCurrentDeg - ROOF_STEP_DEG);
+    }
+
     if (!pwmAttached) {
       pwmAttached = ledcAttach(PIN_ROOF_SERVO, 50, 14);
     }
     if (pwmAttached) {
-      ledcWrite(PIN_ROOF_SERVO, duty);
+      writeRoofServoAngle(roofCurrentDeg);
     }
-    moveStartedMs = now;
+    lastServicedRoofDeg = roofCurrentDeg;
+    lastStepMs = now;
+    reachedTargetMs = now;
+    waitingSettle = (roofCurrentDeg == roofTargetDeg);
+    return;
   }
-  if (pwmAttached && (now - moveStartedMs >= 800UL)) {
+
+  if (pwmAttached && waitingSettle && (now - reachedTargetMs >= ROOF_SETTLE_MS)) {
     ledcDetach(PIN_ROOF_SERVO);
     pinMode(PIN_ROOF_SERVO, OUTPUT);
     digitalWrite(PIN_ROOF_SERVO, LOW);
     pwmAttached = false;
+    waitingSettle = false;
     roofLastMoveMs = now;
   }
 }
@@ -2320,9 +2347,10 @@ void loop() {
     updateOledDisplay();
   }
 
-  // Tugas 5 (Tiap 4000 ms): Sinkronisasi Cloud Vercel (lewati saat pompa aktif agar durasi 1d presisi)
+  // Tugas 5 (Tiap 4000 ms): Sinkronisasi Cloud Vercel (lewati saat pompa aktif atau servo sedang menyapu halus)
   if (strlen(CLOUD_BASE_URL) > 0 && cachedStaConnected &&
-      irrPhase != IRR_PULSING && (long)(now - pumpBlankUntilMs) >= 0 &&
+      irrPhase != IRR_PULSING && (roofCurrentDeg == roofTargetDeg) &&
+      (long)(now - pumpBlankUntilMs) >= 0 &&
       (now - lastCloudSyncMs >= CLOUD_SYNC_INTERVAL_MS)) {
     lastCloudSyncMs = now;
     syncToCloudIfEnabled();
