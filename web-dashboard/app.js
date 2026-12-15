@@ -1461,14 +1461,12 @@
   });
 
   if (el.inpRoofDeg) {
-    el.inpRoofDeg.addEventListener("pointerdown", () => {
-      isEditingRoofDeg = true;
-    });
-    el.inpRoofDeg.addEventListener("input", () => {
-      isEditingRoofDeg = true;
-      if (el.roofDegVal) el.roofDegVal.textContent = `${el.inpRoofDeg.value}°`;
-    });
-    el.inpRoofDeg.addEventListener("change", () => {
+    let roofSendTimer = null;
+    const commitRoofDeg = () => {
+      if (roofSendTimer) {
+        clearTimeout(roofSendTimer);
+        roofSendTimer = null;
+      }
       isEditingRoofDeg = false;
       if (!state.connected || el.inpRoofDeg.disabled) return;
       const deg = Math.max(0, Math.min(90, parseInt(el.inpRoofDeg.value, 10) || 0));
@@ -1476,7 +1474,34 @@
       state.actuators.roofOpen = deg > 0;
       state.actuators.fan = deg > 0;
       sendEspControl({ mode: "MANUAL", roofDeg: String(deg) });
+    };
+
+    const startRoofEdit = () => {
+      isEditingRoofDeg = true;
+    };
+    const endRoofEdit = () => {
+      if (isEditingRoofDeg && !roofSendTimer) {
+        isEditingRoofDeg = false;
+      }
+    };
+
+    el.inpRoofDeg.addEventListener("pointerdown", startRoofEdit);
+    el.inpRoofDeg.addEventListener("touchstart", startRoofEdit, { passive: true });
+    el.inpRoofDeg.addEventListener("pointerup", endRoofEdit);
+    el.inpRoofDeg.addEventListener("pointercancel", endRoofEdit);
+    el.inpRoofDeg.addEventListener("touchend", endRoofEdit);
+    el.inpRoofDeg.addEventListener("blur", endRoofEdit);
+
+    el.inpRoofDeg.addEventListener("input", () => {
+      isEditingRoofDeg = true;
+      if (el.roofDegVal) el.roofDegVal.textContent = `${el.inpRoofDeg.value}°`;
+      if (roofSendTimer) clearTimeout(roofSendTimer);
+      roofSendTimer = setTimeout(() => {
+        roofSendTimer = null;
+        commitRoofDeg();
+      }, 220);
     });
+    el.inpRoofDeg.addEventListener("change", commitRoofDeg);
   }
 
   [el.inpMinSoil, el.inpMaxTemp, el.inpMinLight].forEach((input) => {

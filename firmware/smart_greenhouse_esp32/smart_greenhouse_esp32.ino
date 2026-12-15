@@ -543,7 +543,7 @@ inline void writeLed(uint8_t pin, bool on) {
   digitalWrite(pin, LED_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW));
 }
 
-// Generate standard 50 Hz servo pulses (500-2400 us) only while moving to a new target angle.
+// Generate rock-solid hardware 50 Hz LEDC PWM (500-2400 us) while moving, then detach to prevent buzz.
 void moveRoofServo(int targetDeg) {
   if (!ENABLE_SERVO) return;
   targetDeg = constrain(targetDeg, ROOF_CLOSED_DEG, ROOF_OPEN_DEG);
@@ -552,24 +552,29 @@ void moveRoofServo(int targetDeg) {
 }
 
 void serviceRoofServo() {
-  static unsigned long nextFrameMs = 0;
-  static uint8_t framesLeft = 0;
+  static bool pwmAttached = false;
+  static unsigned long moveStartedMs = 0;
   unsigned long now = millis();
   if (!ENABLE_SERVO) return;
   if (roofTargetDeg != lastServicedRoofDeg) {
     lastServicedRoofDeg = roofTargetDeg;
-    framesLeft = 35; // ~700 ms pada 50 Hz agar SG90 tuntas bergerak 0-90 derajat
+    int pulseUs = 500 + (roofTargetDeg * 1900L) / 180;
+    uint32_t duty = (uint32_t)((pulseUs * 16384L) / 20000L);
+    if (!pwmAttached) {
+      pwmAttached = ledcAttach(PIN_ROOF_SERVO, 50, 14);
+    }
+    if (pwmAttached) {
+      ledcWrite(PIN_ROOF_SERVO, duty);
+    }
+    moveStartedMs = now;
   }
-  if (!framesLeft) return;
-  if (now < nextFrameMs) return;
-  int pulseUs = 500 + (roofTargetDeg * 1900L) / 180;
-  digitalWrite(PIN_ROOF_SERVO, HIGH);
-  delayMicroseconds(pulseUs);
-  digitalWrite(PIN_ROOF_SERVO, LOW);
-  if (--framesLeft == 0) {
+  if (pwmAttached && (now - moveStartedMs >= 800UL)) {
+    ledcDetach(PIN_ROOF_SERVO);
+    pinMode(PIN_ROOF_SERVO, OUTPUT);
+    digitalWrite(PIN_ROOF_SERVO, LOW);
+    pwmAttached = false;
     roofLastMoveMs = now;
   }
-  nextFrameMs = now + 20UL;
 }
 
 void applyHardwareOutputs() {
@@ -1864,14 +1869,14 @@ void handleRoot() {
 void handleStyleCss() {
   sendCorsHeaders();
   server.sendHeader("Content-Encoding", "gzip");
-  server.sendHeader("Cache-Control", "public, max-age=3600");
+  server.sendHeader("Cache-Control", "no-cache");
   server.send_P(200, "text/css; charset=utf-8", (const char*)DASHBOARD_CSS_GZ, DASHBOARD_CSS_GZ_LEN);
 }
 
 void handleAppJs() {
   sendCorsHeaders();
   server.sendHeader("Content-Encoding", "gzip");
-  server.sendHeader("Cache-Control", "public, max-age=3600");
+  server.sendHeader("Cache-Control", "no-cache");
   server.send_P(200, "application/javascript; charset=utf-8", (const char*)DASHBOARD_JS_GZ, DASHBOARD_JS_GZ_LEN);
 }
 
