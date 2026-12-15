@@ -367,10 +367,15 @@ GET /api/status ...</pre>
           <div class="actuator-row">
             <div class="act-info">
               <div class="act-top">
-                <span class="act-name">Indikator Suhu Tinggi</span>
-                <span class="pin-code">LED4 Biru 27 / Btn4</span>
+                <span class="act-name">Atap Servo SG90 &amp; Suhu Tinggi</span>
+                <span class="pin-code">Servo 23 / LED4 27 / Btn4</span>
               </div>
-              <div class="act-desc">Menyala otomatis saat suhu DHT11 melebihi ambang maksimum (pengganti servo).</div>
+              <div class="act-desc">Otomatis buka 90&deg; saat suhu &gt; batas maksimum (selaras LED4 Biru), atau geser manual 0&ndash;90&deg;.</div>
+              <div class="servo-slider-row">
+                <label for="inpRoofDeg" class="mono">Sudut Atap:</label>
+                <input id="inpRoofDeg" class="servo-range" type="range" min="0" max="90" step="5" value="0" disabled />
+                <span id="roofDegVal" class="mono servo-deg">0&deg;</span>
+              </div>
             </div>
             <button id="btnActFan" class="act-toggle" type="button" data-actuator="fan" aria-pressed="false" disabled>
               <span class="act-led" aria-hidden="true"></span>

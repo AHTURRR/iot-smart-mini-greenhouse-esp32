@@ -1126,6 +1126,34 @@ input:disabled {
   font-weight: 700;
 }
 
+.servo-slider-row {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.servo-range {
+  flex: 1 1 auto;
+  min-width: 90px;
+  max-width: 190px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.servo-range:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.servo-deg {
+  min-width: 34px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
 .threshold-box {
   margin-top: auto;
   padding-top: 14px;

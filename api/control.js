@@ -22,6 +22,9 @@ module.exports = async function handler(req, res) {
     const nextMode = modeVal.toUpperCase() === "AUTO" ? "AUTO" : "MANUAL";
     state.mode = nextMode;
     cmd.mode = nextMode;
+    if (nextMode === "AUTO") {
+      state.actuators.roofAuto = true;
+    }
   }
 
   const resetFaultRaw = readParam(req, "resetFault");
@@ -34,7 +37,7 @@ module.exports = async function handler(req, res) {
     }
   }
 
-  for (const key of ["pump", "fan", "growLight", "buzzer"]) {
+  for (const key of ["pump", "fan", "growLight", "buzzer", "roofOpen"]) {
     const raw = readParam(req, key);
     if (raw !== null) {
       const val = parseBool(raw);
@@ -42,7 +45,35 @@ module.exports = async function handler(req, res) {
       cmd.mode = "MANUAL";
       state.actuators[key] = val;
       cmd[key] = val;
+      if (key === "fan" || key === "roofOpen") {
+        state.actuators.roofAuto = false;
+        state.actuators.fan = val;
+        state.actuators.roofOpen = val;
+        state.actuators.roofDeg = val ? 90 : 0;
+      }
     }
+  }
+
+  const roofDegRaw = readParam(req, "roofDeg");
+  if (roofDegRaw !== null) {
+    const parsedDeg = Number.parseInt(roofDegRaw, 10);
+    if (Number.isFinite(parsedDeg)) {
+      const deg = Math.max(0, Math.min(90, parsedDeg));
+      state.mode = "MANUAL";
+      cmd.mode = "MANUAL";
+      state.actuators.roofAuto = false;
+      state.actuators.roofDeg = deg;
+      state.actuators.roofOpen = deg > 0;
+      state.actuators.fan = deg > 0;
+      cmd.roofDeg = deg;
+    }
+  }
+
+  const roofMode = readParam(req, "roofMode");
+  if (roofMode !== null) {
+    const auto = roofMode.toUpperCase() === "AUTO";
+    state.actuators.roofAuto = auto;
+    cmd.roofMode = auto ? "AUTO" : "MANUAL";
   }
 
   if (Object.keys(cmd).length > 0) {

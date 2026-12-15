@@ -57,8 +57,11 @@
     actuators: {
       pump: false,
       growLight: false,
-      fan: false, // Key JSON kompatibilitas PRD v2.0 -> Indikator Suhu Tinggi (LED4)
+      fan: false, // Key JSON kompatibilitas PRD v2.0 -> Indikator Suhu Tinggi (LED4) & Servo Atap
       buzzer: false,
+      roofOpen: false,
+      roofAuto: true,
+      roofDeg: 0,
     },
     thresholds: {
       minSoil: 30,
@@ -126,6 +129,7 @@
 
   let pollTimer = null;
   let isEditingThreshold = false;
+  let isEditingRoofDeg = false;
   let hoveredChartIndex = -1;
   let isFetching = false;
   let consecutiveFailures = 0;
@@ -225,6 +229,8 @@
     irrStatusRow: document.getElementById("irrStatusRow"),
     btnActGrow: document.getElementById("btnActGrow"),
     btnActFan: document.getElementById("btnActFan"),
+    inpRoofDeg: document.getElementById("inpRoofDeg"),
+    roofDegVal: document.getElementById("roofDegVal"),
     btnActBuzzer: document.getElementById("btnActBuzzer"),
     pumpDescText: document.getElementById("pumpDescText"),
     led4Indicator: document.getElementById("led4Indicator"),
@@ -351,6 +357,13 @@
       state.actuators.growLight = Boolean(data.actuators.growLight);
       state.actuators.fan = Boolean(data.actuators.fan);
       state.actuators.buzzer = Boolean(data.actuators.buzzer);
+      state.actuators.roofOpen = Boolean(
+        data.actuators.roofOpen !== undefined ? data.actuators.roofOpen : data.actuators.fan
+      );
+      state.actuators.roofAuto =
+        data.actuators.roofAuto !== undefined ? Boolean(data.actuators.roofAuto) : state.mode === "AUTO";
+      state.actuators.roofDeg =
+        parseOptionalNumber(data.actuators.roofDeg) ?? (state.actuators.roofOpen ? 90 : 0);
     }
 
     if (data.thresholds && !isEditingThreshold) {
@@ -751,6 +764,7 @@
       state.actuators.pump,
       state.actuators.growLight,
       state.actuators.fan,
+      state.actuators.roofDeg,
       state.actuators.buzzer,
       state.sensors.lowTankAlert,
     ].join("|");
@@ -761,7 +775,9 @@
     const activeList = [];
     if (state.actuators.pump) activeList.push("Pompa ON");
     if (state.actuators.growLight) activeList.push("GrowLight ON");
-    if (state.actuators.fan) activeList.push("LED4 Suhu ON");
+    if (state.actuators.fan || state.actuators.roofDeg > 0) {
+      activeList.push(`Atap ${state.actuators.roofDeg}°`);
+    }
     if (state.actuators.buzzer) activeList.push("Alarm ON");
     const actText = activeList.length ? ` | ${activeList.join(", ")}` : "";
 
@@ -972,7 +988,7 @@
     const irr = state.irrigation;
     const pmp = irr.fault ? "FLT" : irr.phase === "PULSING" ? "PLS" : irr.phase === "SOAKING" ? "RSP" : state.actuators.pump ? "ON " : "OFF";
     const grw = state.actuators.growLight ? "ON " : "OFF";
-    const t4 = state.actuators.fan ? "ON " : "OFF";
+    const roofDeg = Math.round(state.actuators.roofDeg ?? (state.actuators.fan ? 90 : 0));
 
     el.oledScreenPreview.textContent = [
       `GH V2 [${(state.agronomy.profile || "CABAI").slice(0, 7)}]`,
@@ -981,7 +997,7 @@
       `Tnh:${tnh} Air:${air}`,
       `${suhu} ${rh} VPD:${vpdTxt}`,
       `C:${chya} Skor:${String(Math.round(state.analytics.healthScore || 0)).padStart(3, " ")}(${state.analytics.healthGrade})`,
-      `P:${pmp} G:${grw} T4:${t4}`,
+      `P:${pmp} G:${grw} R:${String(roofDeg).padStart(2, " ")}`,
       `${(state.mode || "AUTO").padEnd(6, " ")}|${(state.alertLevel || "NORM").slice(0, 4).padEnd(4, " ")}|AP:${state.edge.apClients}`,
     ].join("\n");
   }
@@ -1322,7 +1338,19 @@
       el.btnActPump.querySelector(".act-state").textContent = "RESAP";
     }
     updateActuatorButton(el.btnActGrow, state.actuators.growLight, isLive);
-    updateActuatorButton(el.btnActFan, state.actuators.fan, isLive);
+    const roofOpenNow = Boolean(state.actuators.fan || state.actuators.roofOpen || state.actuators.roofDeg > 0);
+    updateActuatorButton(el.btnActFan, roofOpenNow, isLive);
+    if (isLive) {
+      el.btnActFan.querySelector(".act-state").textContent = roofOpenNow ? "BUKA" : "TUTUP";
+    }
+    if (el.inpRoofDeg && el.roofDegVal) {
+      el.inpRoofDeg.disabled = !isLive;
+      const deg = isLive ? Math.round(state.actuators.roofDeg ?? (roofOpenNow ? 90 : 0)) : 0;
+      if (!isEditingRoofDeg) {
+        el.inpRoofDeg.value = String(deg);
+        el.roofDegVal.textContent = isLive ? `${deg}°` : "--";
+      }
+    }
     updateActuatorButton(el.btnActBuzzer, state.actuators.buzzer, isLive, true);
 
     el.led4Indicator.className = `act-badge mono ${isLive ? "on" : "off"}`;
@@ -1431,6 +1459,25 @@
       sendEspControl({ mode: "MANUAL", [key]: String(nextVal) });
     });
   });
+
+  if (el.inpRoofDeg) {
+    el.inpRoofDeg.addEventListener("pointerdown", () => {
+      isEditingRoofDeg = true;
+    });
+    el.inpRoofDeg.addEventListener("input", () => {
+      isEditingRoofDeg = true;
+      if (el.roofDegVal) el.roofDegVal.textContent = `${el.inpRoofDeg.value}°`;
+    });
+    el.inpRoofDeg.addEventListener("change", () => {
+      isEditingRoofDeg = false;
+      if (!state.connected || el.inpRoofDeg.disabled) return;
+      const deg = Math.max(0, Math.min(90, parseInt(el.inpRoofDeg.value, 10) || 0));
+      state.actuators.roofDeg = deg;
+      state.actuators.roofOpen = deg > 0;
+      state.actuators.fan = deg > 0;
+      sendEspControl({ mode: "MANUAL", roofDeg: String(deg) });
+    });
+  }
 
   [el.inpMinSoil, el.inpMaxTemp, el.inpMinLight].forEach((input) => {
     input.addEventListener("focus", () => {

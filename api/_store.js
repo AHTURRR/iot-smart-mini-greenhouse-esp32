@@ -38,6 +38,9 @@ function defaultState() {
       fan: false,
       growLight: false,
       buzzer: false,
+      roofOpen: false,
+      roofAuto: true,
+      roofDeg: 0,
     },
     thresholds: {
       maxTemp: 31.0,

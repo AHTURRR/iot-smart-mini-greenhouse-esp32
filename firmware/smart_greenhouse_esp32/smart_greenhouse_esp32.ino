@@ -84,7 +84,7 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 //   - Kabel VCC  -> pin 5V (atau 3V3 jika modul resistif LM393 tanpa regulator 3.3V)
 //   - Kabel AOUT -> pin 34 (GPIO 34 / ADC1_CH6 - aman dipakai saat Wi-Fi aktif)
 //   - Kabel GND  -> pin GND
-//   - Kabel Servo SG90 (GPIO 23) dicabut/tidak dipakai (ENABLE_SERVO = false)
+//   - Kabel Servo SG90 terpisah di soket Servo (GPIO 23), ENABLE_SERVO = true (atap 0-90 deg)
 // Mode B (Darurat - Potensiometer Onboard): ubah PIN_POT_SOIL ke 35, POT_INVERTED false,
 //   SOIL_ADC_DRY = 0, SOIL_ADC_WET = 4095
 #define PIN_POT_SOIL      34
@@ -124,11 +124,9 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define LED_ACTIVE_LOW          false // Ubah ke true jika LED onboard menyala pada logika LOW
 #define BUTTON_ACTIVE_LOW       true  // Ubah ke false jika tombol aktif ke 3.3V (bukan GND)
 #define LDR_INVERTED            false // Ubah ke true jika nilai LDR terbalik saat ditutup tangan
-#define ENABLE_SERVO            false // Kabel servo dicabut; gunakan LED4 sebagai indikator suhu tinggi
-#define ROOF_CLOSED_DEG         10
-#define ROOF_OPEN_DEG           75
-#define ROOF_OPEN_BELOW_PCT     35
-#define ROOF_CLOSE_ABOVE_PCT    45
+#define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (0-90 deg)
+#define ROOF_CLOSED_DEG         0     // Sudut atap tertutup penuh (0 deg)
+#define ROOF_OPEN_DEG           90    // Sudut atap terbuka penuh saat suhu > maxTemp (90 deg)
 
 // Deadband (Hysteresis) & Closed-Loop Pulse-Soak Irrigation (Anti-Chattering)
 #define HYST_SOIL_PCT           3      // Minimum deadband tanah (%)
@@ -277,6 +275,7 @@ bool buzzerState    = false; // Buzzer (13) + LED1 Merah (4)
 bool roofAutoMode   = true;
 bool roofOpen       = false;
 int roofTargetDeg   = ROOF_CLOSED_DEG;
+int lastServicedRoofDeg = -1;
 unsigned long roofLastMoveMs = 0;
 
 // Cache output fisik agar tidak menulis ulang GPIO yang tidak berubah
@@ -517,10 +516,10 @@ void updateOledDisplay() {
                        : (irrPhase == IRR_PULSING) ? "PLS"
                        : (irrPhase == IRR_SOAKING) ? "RSP"
                        : (pumpState ? "ON" : "OFF");
-  snprintf(line, sizeof(line), "P:%-3s G:%-3s T4:%-3s",
+  snprintf(line, sizeof(line), "P:%-3s G:%-3s R:%2d",
            pmpTag,
            growLightState ? "ON" : "OFF",
-           fanState ? "ON" : "OFF");
+           roofTargetDeg);
   oledDrawTextLine(6, line);
 
   snprintf(line, sizeof(line), "%-6s|%-4.4s|AP:%u",
@@ -544,27 +543,32 @@ inline void writeLed(uint8_t pin, bool on) {
   digitalWrite(pin, LED_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW));
 }
 
-// Generate standard 50 Hz servo pulses only while a new roof target is moving.
+// Generate standard 50 Hz servo pulses (500-2400 us) only while moving to a new target angle.
 void moveRoofServo(int targetDeg) {
   if (!ENABLE_SERVO) return;
   targetDeg = constrain(targetDeg, ROOF_CLOSED_DEG, ROOF_OPEN_DEG);
   roofTargetDeg = targetDeg;
-  roofOpen = targetDeg != ROOF_CLOSED_DEG;
+  roofOpen = (targetDeg > ROOF_CLOSED_DEG);
 }
 
 void serviceRoofServo() {
   static unsigned long nextFrameMs = 0;
   static uint8_t framesLeft = 0;
   unsigned long now = millis();
-  if (!ENABLE_SERVO || !roofTargetDeg) return;
-  if (!framesLeft && now - roofLastMoveMs < 500UL) return;
+  if (!ENABLE_SERVO) return;
+  if (roofTargetDeg != lastServicedRoofDeg) {
+    lastServicedRoofDeg = roofTargetDeg;
+    framesLeft = 35; // ~700 ms pada 50 Hz agar SG90 tuntas bergerak 0-90 derajat
+  }
+  if (!framesLeft) return;
   if (now < nextFrameMs) return;
   int pulseUs = 500 + (roofTargetDeg * 1900L) / 180;
   digitalWrite(PIN_ROOF_SERVO, HIGH);
   delayMicroseconds(pulseUs);
   digitalWrite(PIN_ROOF_SERVO, LOW);
-  if (!framesLeft) framesLeft = 25;
-  if (--framesLeft == 0) roofLastMoveMs = now;
+  if (--framesLeft == 0) {
+    roofLastMoveMs = now;
+  }
   nextFrameMs = now + 20UL;
 }
 
@@ -1125,17 +1129,17 @@ void evaluateSystemLogic() {
     lowLightLatched = false;
   }
 
-  if (roofAutoMode) {
-    if (lightPercent < ROOF_OPEN_BELOW_PCT) moveRoofServo(ROOF_OPEN_DEG);
-    else if (lightPercent > ROOF_CLOSE_ABOVE_PCT) moveRoofServo(ROOF_CLOSED_DEG);
-  }
-
   if (!dhtValid) {
     highTempLatched = false;
   } else if (temperatureC > threshMaxTemp) {
     highTempLatched = true;
   } else if (temperatureC <= (threshMaxTemp - HYST_TEMP_C)) {
     highTempLatched = false;
+  }
+
+  // Atap Servo SG90 (GPIO 23) buka 90 deg otomatis saat suhu > maxTemp (selaras LED4 Biru)
+  if (isAutoMode && roofAutoMode) {
+    moveRoofServo(highTempLatched ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
   }
 
   if (!tankValid) {
@@ -1309,6 +1313,7 @@ void handlePhysicalButtons(unsigned long now) {
 
   if (isButtonPressedEdge(btnMode, now)) {
     isAutoMode = !isAutoMode;
+    if (isAutoMode) roofAutoMode = true;
     if (irrFaultLatched) resetIrrigationFault();
     Serial.printf("[BTN1-33] Mode -> %s\n", isAutoMode ? "AUTO" : "MANUAL");
     changed = true;
@@ -1330,8 +1335,11 @@ void handlePhysicalButtons(unsigned long now) {
 
   if (isButtonPressedEdge(btnTemp, now)) {
     isAutoMode = false;
+    roofAutoMode = false;
     fanState = !fanState;
-    Serial.printf("[BTN4-12] Indikator Suhu LED4 manual -> %s\n", fanState ? "ON" : "OFF");
+    moveRoofServo(fanState ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+    Serial.printf("[BTN4-12] Servo Atap & LED4 manual -> %s (%d deg)\n",
+                  fanState ? "BUKA" : "TUTUP", roofTargetDeg);
     changed = true;
   }
 
@@ -1460,7 +1468,7 @@ void sendStatusJson() {
       "\"pump\":%s,"
       "\"fan\":%s,"
       "\"growLight\":%s,"
-      "\"buzzer\":%s,\"roofOpen\":%s,\"roofAuto\":%s"
+      "\"buzzer\":%s,\"roofOpen\":%s,\"roofAuto\":%s,\"roofDeg\":%d"
     "},"
     "\"thresholds\":{"
       "\"maxTemp\":%.1f,"
@@ -1546,6 +1554,7 @@ void sendStatusJson() {
     buzzerState ? "true" : "false",
     roofOpen ? "true" : "false",
     roofAutoMode ? "true" : "false",
+    roofTargetDeg,
     threshMaxTemp,
     threshMinSoil,
     threshStopSoil,
@@ -1674,7 +1683,7 @@ void syncToCloudIfEnabled() {
     "\"ackControlSeq\":%lu,\"ackThresholdSeq\":%lu,"
     "\"sensors\":{\"temperature\":%s,\"humidity\":%s,\"light\":%d,\"soil\":%d,"
       "\"tankLevel\":%s,\"lowTankAlert\":%s,\"rawLdr\":%d,\"rawSoil\":%d,\"rawTankMm\":%d},"
-    "\"actuators\":{\"pump\":%s,\"fan\":%s,\"growLight\":%s,\"buzzer\":%s},"
+    "\"actuators\":{\"pump\":%s,\"fan\":%s,\"growLight\":%s,\"buzzer\":%s,\"roofOpen\":%s,\"roofAuto\":%s,\"roofDeg\":%d},"
     "\"thresholds\":{\"maxTemp\":%.1f,\"minSoil\":%d,\"stopSoil\":%d,\"minLight\":%d,\"maxLightHours\":%.1f},"
     "\"agronomy\":{\"profile\":\"%s\",\"vpd\":%s,\"vpdZone\":\"%s\",\"vpdOffset\":%d,"
       "\"effectiveMinSoil\":%d,\"effectiveStopSoil\":%d,\"lightHours\":%.2f,\"maxLightHours\":%.1f,\"lightRestActive\":%s},"
@@ -1695,6 +1704,7 @@ void syncToCloudIfEnabled() {
     lowTankAlert ? "true" : "false", rawLdrAdc, rawSoilAdc, rawTankMm,
     pumpState ? "true" : "false", fanState ? "true" : "false",
     growLightState ? "true" : "false", buzzerState ? "true" : "false",
+    roofOpen ? "true" : "false", roofAutoMode ? "true" : "false", roofTargetDeg,
     threshMaxTemp, threshMinSoil, threshStopSoil, threshMinLight, threshMaxLightHrs,
     plantProfile, vpdStr, vpdZone, vpdOffsetPct,
     effectiveMinSoil, effectiveStopSoil, lightHours, threshMaxLightHrs,
@@ -1739,17 +1749,35 @@ void syncToCloudIfEnabled() {
         lastAckControlSeq = seq;
         if (extractJsonObjectField(sub, "mode", val)) {
           isAutoMode = val.equalsIgnoreCase("AUTO");
+          if (isAutoMode) roofAutoMode = true;
           if (irrFaultLatched) resetIrrigationFault();
         }
         if (extractJsonObjectField(sub, "resetFault", val) && parseBoolStr(val)) {
           resetIrrigationFault();
         }
         if (extractJsonObjectField(sub, "pump", val)) { isAutoMode = false; pumpState = parseBoolStr(val); }
-        if (extractJsonObjectField(sub, "fan", val)) { isAutoMode = false; fanState = parseBoolStr(val); }
+        if (extractJsonObjectField(sub, "fan", val)) {
+          isAutoMode = false;
+          roofAutoMode = false;
+          fanState = parseBoolStr(val);
+          moveRoofServo(fanState ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+        }
         if (extractJsonObjectField(sub, "growLight", val)) { isAutoMode = false; growLightState = parseBoolStr(val); }
         if (extractJsonObjectField(sub, "buzzer", val)) { isAutoMode = false; buzzerState = parseBoolStr(val); }
         if (extractJsonObjectField(sub, "roofMode", val)) roofAutoMode = val.equalsIgnoreCase("AUTO");
-        if (extractJsonObjectField(sub, "roofOpen", val)) { roofAutoMode = false; moveRoofServo(parseBoolStr(val) ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG); }
+        if (extractJsonObjectField(sub, "roofOpen", val)) {
+          isAutoMode = false;
+          roofAutoMode = false;
+          bool openRoof = parseBoolStr(val);
+          fanState = openRoof;
+          moveRoofServo(openRoof ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+        }
+        if (extractJsonObjectField(sub, "roofDeg", val)) {
+          isAutoMode = false;
+          roofAutoMode = false;
+          moveRoofServo(val.toInt());
+          fanState = (roofTargetDeg > ROOF_CLOSED_DEG);
+        }
         needEval = true;
       }
     }
@@ -1902,6 +1930,7 @@ void handleApiControl() {
 
   if (extractParamValue("mode", val)) {
     isAutoMode = val.equalsIgnoreCase("AUTO");
+    if (isAutoMode) roofAutoMode = true;
     if (irrFaultLatched) resetIrrigationFault();
   }
   if (extractParamValue("resetFault", val) && parseBoolStr(val)) {
@@ -1913,7 +1942,9 @@ void handleApiControl() {
   }
   if (extractParamValue("fan", val)) {
     isAutoMode = false;
+    roofAutoMode = false;
     fanState = parseBoolStr(val);
+    moveRoofServo(fanState ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
   }
   if (extractParamValue("growLight", val)) {
     isAutoMode = false;
@@ -1925,8 +1956,17 @@ void handleApiControl() {
   }
   if (extractParamValue("roofMode", val)) roofAutoMode = val.equalsIgnoreCase("AUTO");
   if (extractParamValue("roofOpen", val)) {
+    isAutoMode = false;
     roofAutoMode = false;
-    moveRoofServo(parseBoolStr(val) ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+    bool openRoof = parseBoolStr(val);
+    fanState = openRoof;
+    moveRoofServo(openRoof ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+  }
+  if (extractParamValue("roofDeg", val)) {
+    isAutoMode = false;
+    roofAutoMode = false;
+    moveRoofServo(val.toInt());
+    fanState = (roofTargetDeg > ROOF_CLOSED_DEG);
   }
 
   // Respond-First: aktifkan GPIO & kirim JSON instan (<5 ms), OLED menyusul di loop()
