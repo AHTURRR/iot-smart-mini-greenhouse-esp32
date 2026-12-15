@@ -66,7 +66,7 @@ const char* AP_PASSWORD   = "12345678"; // Minimal 8 karakter
 // Biarkan kosong "" jika hanya ingin memakai mode lokal (192.168.4.1).
 const char* CLOUD_BASE_URL = "https://iot-smart-mini-greenhouse-esp32.vercel.app";
 const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY di Vercel
-#define CLOUD_SYNC_INTERVAL_MS 2000UL
+#define CLOUD_SYNC_INTERVAL_MS 4000UL // Sinkronisasi cloud tiap 4 detik (tidak tabrakan dengan pulse siram)
 
 // ============================================================================
 // 2. KONFIGURASI PIN GPIO SESUAI PRD v2.0 & TRAINER KIT ESP32 V4
@@ -91,9 +91,11 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define POT_INVERTED      true
 
 // Kalibrasi ADC 12-bit (0-4095) untuk Probe Soil Moisture di GPIO 34:
-// Cek "Raw:" di Serial Monitor (115200 baud) saat probe kering vs dicelup air.
+// Disesuaikan agar pembacaan 16-20% pada skala lama (ADC 2628-2560, titik tanah sudah lembap)
+// langsung terbaca 80-100% di seluruh output (OLED, Web Dashboard, Cloud, & logika pompa).
 #define SOIL_ADC_DRY      2900 // Nilai ADC saat tanah/udara kering (0%)
-#define SOIL_ADC_WET      1200 // Nilai ADC saat tanah basah jenuh / dicelup air (100%)
+#define SOIL_ADC_WET      2560 // Nilai ADC saat tanah lembap jenuh (100%)
+#define SOIL_CAL_VERSION  2    // Bump versi agar NVS lama (1200) otomatis ter-update saat boot
 
 #define PIN_TRIG          5    // Trigger Ultrasonik HC-SR04 (Level Air Wadah)
 #define PIN_ECHO          18   // Echo Ultrasonik HC-SR04 (Level Air Wadah)
@@ -108,6 +110,7 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define PIN_LED2_YELLOW   2    // LED2 (Kuning) -> Lampu Grow Light (cahaya kurang)
 #define PIN_LED3_GREEN    26   // LED3 (Hijau)  -> Indikator Pompa Air Aktif (mengikuti Relay)
 #define PIN_LED4_BLUE     27   // LED4 (Biru)   -> Indikator Suhu Tinggi (pengganti servo)
+#define PIN_ROOF_SERVO    23   // Servo atap mini greenhouse
 
 #define PIN_BTN1_MODE     33   // Button1 (Merah)  -> Ganti Mode AUTO / MANUAL
 #define PIN_BTN2_GROW     25   // Button2 (Kuning) -> Toggle Grow Light (LED2) di Mode MANUAL
@@ -121,15 +124,21 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define LED_ACTIVE_LOW          false // Ubah ke true jika LED onboard menyala pada logika LOW
 #define BUTTON_ACTIVE_LOW       true  // Ubah ke false jika tombol aktif ke 3.3V (bukan GND)
 #define LDR_INVERTED            false // Ubah ke true jika nilai LDR terbalik saat ditutup tangan
-#define ENABLE_SERVO            false // PRD v2.0: Servo dinonaktifkan
+#define ENABLE_SERVO            false // Kabel servo dicabut; gunakan LED4 sebagai indikator suhu tinggi
+#define ROOF_CLOSED_DEG         10
+#define ROOF_OPEN_DEG           75
+#define ROOF_OPEN_BELOW_PCT     35
+#define ROOF_CLOSE_ABOVE_PCT    45
 
-// Deadband (Hysteresis) & Closed-Loop Pulse-Soak Irrigation (Opsi 2 Self-Diagnostic)
-#define HYST_SOIL_PCT           3     // Minimum deadband tanah (%)
-#define HYST_TANK_PCT           3     // Cut-off < 15%, pulih >= 18%
-#define HYST_LIGHT_PCT          3     // Grow light ON < minLight, OFF >= minLight + 3%
-#define HYST_TEMP_C             0.5f  // LED4 ON > maxTemp, OFF <= maxTemp - 0.5 C
+// Deadband (Hysteresis) & Closed-Loop Pulse-Soak Irrigation (Anti-Chattering)
+#define HYST_SOIL_PCT           3      // Minimum deadband tanah (%)
+#define HYST_TANK_PCT           3      // Cut-off < 15%, pulih >= 18%
+#define HYST_LIGHT_PCT          3      // Grow light ON < minLight, OFF >= minLight + 3%
+#define HYST_TEMP_C             0.5f   // LED4 ON > maxTemp, OFF <= maxTemp - 0.5 C
 #define PULSE_ON_MS             1000UL // Siram singkat 1 detik agar media kecil tidak kebanjiran
 #define PULSE_SOAK_MS           5000UL // Fase jeda resap per siklus (5 detik)
+#define PUMP_ADC_BLANK_MS       900UL  // Abaikan bacaan ADC sesaat setelah relay berubah (anti-EMI sag)
+#define SOIL_CONFIRM_STREAK     3      // Wajib 3x baca stabil (750 ms) sebelum ubah status kering/lembap
 #define MAX_NO_GAIN_PULSES      3      // Maks 3 siklus tanpa kenaikan tanah -> kunci pompa (FAULT)
 #define MIN_SOIL_GAIN_PCT       3      // Kenaikan tanah minimal (%) agar dianggap air meresap
 
@@ -148,7 +157,8 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define WIFI_META_INTERVAL_MS   1000UL  // Cache status STA/IP/RSSI tiap 1 detik
 #define SERIAL_LOG_INTERVAL_MS  2000UL  // Cetak diagnostik Serial tiap 2 detik
 #define BUZZER_INTERVAL_MS      450UL
-#define WIFI_BOOT_WAIT_MS       7000UL  // Cukup untuk handshake WPA2 + DHCP hotspot HP 2.4 GHz
+#define WIFI_BOOT_WAIT_MS       5000UL  // Timeout awal boot; AP langsung aktif < 0.5 detik
+#define WIFI_STA_RETRY_MS       15000UL // Retry background STA terkontrol (tanpa badai scan driver)
 
 // ============================================================================
 // 4. OBJEK & VARIABEL GLOBAL SISTEM (ZERO-HEAP STATUS STRINGS)
@@ -179,10 +189,14 @@ int     sonarRing[3]  = {0, 0, 0};
 uint8_t sonarCount    = 0;
 uint8_t sonarWriteIdx = 0;
 
-// Ring buffer median 3-slot untuk Soil ADC (redam EMI noise motor pompa 5V)
-int     soilRing[3]   = {0, 0, 0};
-uint8_t soilCount     = 0;
-uint8_t soilWriteIdx  = 0;
+// Ring buffer median 3-slot + EMA untuk Soil ADC (redam EMI noise motor pompa 5V)
+int     soilRing[3]       = {0, 0, 0};
+uint8_t soilCount         = 0;
+uint8_t soilWriteIdx      = 0;
+int     soilAdcEma        = -1;
+uint8_t soilDryStreak     = 0;
+uint8_t soilWetStreak     = 0;
+unsigned long pumpBlankUntilMs = 0;
 
 // State internal hysteresis untuk mode AUTO
 bool drySoilLatched  = false;
@@ -260,6 +274,10 @@ bool pumpState      = false; // Relay (19) + LED3 Hijau (26)
 bool fanState       = false; // Key kompatibilitas JSON -> Indikator Suhu Tinggi (LED4 Biru 27)
 bool growLightState = false; // LED2 Kuning (2)
 bool buzzerState    = false; // Buzzer (13) + LED1 Merah (4)
+bool roofAutoMode   = true;
+bool roofOpen       = false;
+int roofTargetDeg   = ROOF_CLOSED_DEG;
+unsigned long roofLastMoveMs = 0;
 
 // Cache output fisik agar tidak menulis ulang GPIO yang tidak berubah
 int8_t lastHwPump  = -1;
@@ -273,6 +291,9 @@ int     cachedRssi         = 0;
 uint8_t cachedApClients    = 0;
 char    cachedActiveIp[16] = "192.168.4.1";
 char    cachedApIp[16]     = "192.168.4.1";
+int     currentApChannel   = AP_CHANNEL;
+volatile uint8_t lastWifiDisconnectReason = 0;
+volatile bool    wifiDisconnectPending    = false;
 
 // Opsi 4: Edge-Resilient IoT (mDNS + Cloud Failure Backoff agar lokal selalu 100% responsif)
 const char*   MDNS_HOSTNAME      = "greenhouse";
@@ -523,11 +544,36 @@ inline void writeLed(uint8_t pin, bool on) {
   digitalWrite(pin, LED_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW));
 }
 
+// Generate standard 50 Hz servo pulses only while a new roof target is moving.
+void moveRoofServo(int targetDeg) {
+  if (!ENABLE_SERVO) return;
+  targetDeg = constrain(targetDeg, ROOF_CLOSED_DEG, ROOF_OPEN_DEG);
+  roofTargetDeg = targetDeg;
+  roofOpen = targetDeg != ROOF_CLOSED_DEG;
+}
+
+void serviceRoofServo() {
+  static unsigned long nextFrameMs = 0;
+  static uint8_t framesLeft = 0;
+  unsigned long now = millis();
+  if (!ENABLE_SERVO || !roofTargetDeg) return;
+  if (!framesLeft && now - roofLastMoveMs < 500UL) return;
+  if (now < nextFrameMs) return;
+  int pulseUs = 500 + (roofTargetDeg * 1900L) / 180;
+  digitalWrite(PIN_ROOF_SERVO, HIGH);
+  delayMicroseconds(pulseUs);
+  digitalWrite(PIN_ROOF_SERVO, LOW);
+  if (!framesLeft) framesLeft = 25;
+  if (--framesLeft == 0) roofLastMoveMs = now;
+  nextFrameMs = now + 20UL;
+}
+
 void applyHardwareOutputs() {
   if (lastHwPump != (int8_t)pumpState) {
     lastHwPump = (int8_t)pumpState;
     writeRelay(pumpState);
     writeLed(PIN_LED3_GREEN, pumpState);       // LED3 Hijau  -> Pompa Air Aktif
+    pumpBlankUntilMs = millis() + PUMP_ADC_BLANK_MS; // Jeda baca ADC saat relay baru beralih
   }
   if (lastHwGrow != (int8_t)growLightState) {
     lastHwGrow = (int8_t)growLightState;
@@ -618,7 +664,7 @@ void sampleSonarNonBlocking() {
   }
 }
 
-// Sensor cepat: LDR (39), Soil Moisture (34 + median 3-slot anti-EMI pompa), dan 1 sampel HC-SR04
+// Sensor cepat: LDR (39), Soil Moisture (34 + median 3-slot + EMA anti-EMI pompa), dan 1 sampel HC-SR04
 void readFastSensors() {
   rawLdrAdc = readAdcFastTrimmed(PIN_LDR);
   int mappedLight = LDR_INVERTED
@@ -626,32 +672,41 @@ void readFastSensors() {
                       : map(rawLdrAdc, 0, 4095, 0, 100);
   lightPercent = constrain(mappedLight, 0, 100);
 
-  int adcSoilNow = readAdcFastTrimmed(PIN_POT_SOIL);
-  soilRing[soilWriteIdx] = adcSoilNow;
-  soilWriteIdx = (soilWriteIdx + 1) % 3;
-  if (soilCount < 3) soilCount++;
+  // Bekukan sampling ADC tanah selama pompa menyala (1d) atau selama blanking pasca-relay (900ms)
+  // agar lonjakan drop tegangan 5V motor tidak memicu osilasi ON-OFF pada pompa!
+  unsigned long now = millis();
+  if (!pumpState && (long)(now - pumpBlankUntilMs) >= 0) {
+    int adcSoilNow = readAdcFastTrimmed(PIN_POT_SOIL);
+    soilRing[soilWriteIdx] = adcSoilNow;
+    soilWriteIdx = (soilWriteIdx + 1) % 3;
+    if (soilCount < 3) soilCount++;
 
-  if (soilCount == 1) {
-    rawSoilAdc = adcSoilNow;
-  } else if (soilCount == 2) {
-    rawSoilAdc = (soilRing[0] + soilRing[1]) / 2;
-  } else {
-    int a = soilRing[0], b = soilRing[1], c = soilRing[2];
-    if ((a <= b && b <= c) || (c <= b && b <= a)) rawSoilAdc = b;
-    else if ((b <= a && a <= c) || (c <= a && a <= b)) rawSoilAdc = a;
-    else rawSoilAdc = c;
-  }
+    int medianSoilAdc = adcSoilNow;
+    if (soilCount == 2) {
+      medianSoilAdc = (soilRing[0] + soilRing[1]) / 2;
+    } else if (soilCount == 3) {
+      int a = soilRing[0], b = soilRing[1], c = soilRing[2];
+      if ((a <= b && b <= c) || (c <= b && b <= a)) medianSoilAdc = b;
+      else if ((b <= a && a <= c) || (c <= a && a <= b)) medianSoilAdc = a;
+      else medianSoilAdc = c;
+    }
 
-  // Pemetaan otomatis berbasis kalibrasi Zero-Code NVS (mendukung dry>wet maupun dry<wet)
-  int mappedSoil = 0;
-  if (abs(soilAdcDry - soilAdcWet) >= 50) {
-    mappedSoil = map(rawSoilAdc, soilAdcDry, soilAdcWet, 0, 100);
-  } else {
-    mappedSoil = POT_INVERTED
-                   ? map(rawSoilAdc, SOIL_ADC_DRY, SOIL_ADC_WET, 0, 100)
-                   : map(rawSoilAdc, SOIL_ADC_WET, SOIL_ADC_DRY, 0, 100);
+    // Low-pass EMA filter (alpha = 0.25) agar lonjakan sesaat tidak mengacaukan persentase
+    if (soilAdcEma < 0) soilAdcEma = medianSoilAdc;
+    else soilAdcEma = (soilAdcEma * 3 + medianSoilAdc) / 4;
+    rawSoilAdc = soilAdcEma;
+
+    // Pemetaan otomatis berbasis kalibrasi Zero-Code NVS (mendukung dry>wet maupun dry<wet)
+    int mappedSoil = 0;
+    if (abs(soilAdcDry - soilAdcWet) >= 50) {
+      mappedSoil = map(rawSoilAdc, soilAdcDry, soilAdcWet, 0, 100);
+    } else {
+      mappedSoil = POT_INVERTED
+                     ? map(rawSoilAdc, SOIL_ADC_DRY, SOIL_ADC_WET, 0, 100)
+                     : map(rawSoilAdc, SOIL_ADC_WET, SOIL_ADC_DRY, 0, 100);
+    }
+    soilMoisture = constrain(mappedSoil, 0, 100);
   }
-  soilMoisture = constrain(mappedSoil, 0, 100);
 
   sampleSonarNonBlocking();
 }
@@ -718,11 +773,17 @@ void loadThresholdsFromNvs() {
   threshMaxLightHrs = prefs.getFloat("maxLightH", 12.0f);
   soilAdcDry        = prefs.getInt("adcDry", SOIL_ADC_DRY);
   soilAdcWet        = prefs.getInt("adcWet", SOIL_ADC_WET);
+  int calVer        = prefs.getInt("soilCalVer", 1);
   tankFullMm        = prefs.getInt("tankFull", TANK_DIST_FULL_MM);
   tankEmptyMm       = prefs.getInt("tankEmpty", TANK_DIST_EMPTY_MM);
-  if (abs(soilAdcDry - soilAdcWet) < 50) {
+  if (calVer < SOIL_CAL_VERSION || abs(soilAdcDry - soilAdcWet) < 50) {
     soilAdcDry = SOIL_ADC_DRY;
     soilAdcWet = SOIL_ADC_WET;
+    prefs.end();
+    prefs.begin("greenhouse", false);
+    prefs.putInt("adcDry", soilAdcDry);
+    prefs.putInt("adcWet", soilAdcWet);
+    prefs.putInt("soilCalVer", SOIL_CAL_VERSION);
   }
   if (tankEmptyMm - tankFullMm < 20) {
     tankFullMm  = TANK_DIST_FULL_MM;
@@ -1032,13 +1093,27 @@ void evaluateSystemLogic() {
   unsigned long now = millis();
   updateAgronomyMetrics(now);
 
-  if (soilMoisture < effectiveMinSoil) {
-    drySoilLatched = true;
-  } else if (soilMoisture >= effectiveStopSoil) {
-    drySoilLatched = false;
-    // Auto-clear fault jika tanah sudah benar-benar kembali lembap
-    if (irrFaultLatched) {
-      resetIrrigationFault();
+  // Jangan ubah status drySoilLatched selama sedang menyiram (1d) atau blanking pasca-relay
+  bool allowSoilDecision = (irrPhase != IRR_PULSING) && ((long)(now - pumpBlankUntilMs) >= 0);
+  if (allowSoilDecision) {
+    if (soilMoisture < effectiveMinSoil) {
+      soilWetStreak = 0;
+      if (soilDryStreak < SOIL_CONFIRM_STREAK) soilDryStreak++;
+      if (soilDryStreak >= SOIL_CONFIRM_STREAK) {
+        drySoilLatched = true;
+      }
+    } else if (soilMoisture >= effectiveStopSoil) {
+      soilDryStreak = 0;
+      if (soilWetStreak < SOIL_CONFIRM_STREAK) soilWetStreak++;
+      if (soilWetStreak >= SOIL_CONFIRM_STREAK) {
+        drySoilLatched = false;
+        if (irrFaultLatched) {
+          resetIrrigationFault();
+        }
+      }
+    } else {
+      soilDryStreak = 0;
+      soilWetStreak = 0;
     }
   }
 
@@ -1048,6 +1123,11 @@ void evaluateSystemLogic() {
     lowLightLatched = true;
   } else if (lightPercent >= threshMinLight + HYST_LIGHT_PCT) {
     lowLightLatched = false;
+  }
+
+  if (roofAutoMode) {
+    if (lightPercent < ROOF_OPEN_BELOW_PCT) moveRoofServo(ROOF_OPEN_DEG);
+    else if (lightPercent > ROOF_CLOSE_ABOVE_PCT) moveRoofServo(ROOF_CLOSED_DEG);
   }
 
   if (!dhtValid) {
@@ -1380,7 +1460,7 @@ void sendStatusJson() {
       "\"pump\":%s,"
       "\"fan\":%s,"
       "\"growLight\":%s,"
-      "\"buzzer\":%s"
+      "\"buzzer\":%s,\"roofOpen\":%s,\"roofAuto\":%s"
     "},"
     "\"thresholds\":{"
       "\"maxTemp\":%.1f,"
@@ -1464,6 +1544,8 @@ void sendStatusJson() {
     fanState ? "true" : "false",
     growLightState ? "true" : "false",
     buzzerState ? "true" : "false",
+    roofOpen ? "true" : "false",
+    roofAutoMode ? "true" : "false",
     threshMaxTemp,
     threshMinSoil,
     threshStopSoil,
@@ -1630,12 +1712,13 @@ void syncToCloudIfEnabled() {
 
   WiFiClientSecure client;
   client.setInsecure();
-  client.setTimeout(2500);
+  client.setHandshakeTimeout(2);
 
   HTTPClient http;
   String url = String(CLOUD_BASE_URL) + "/api/ingest";
   if (!http.begin(client, url)) return;
-  http.setTimeout(2500);
+  http.setConnectTimeout(1500);
+  http.setTimeout(1500);
   http.addHeader("Content-Type", "application/json");
   if (strlen(CLOUD_API_KEY) > 0) {
     http.addHeader("X-Device-Key", CLOUD_API_KEY);
@@ -1665,6 +1748,8 @@ void syncToCloudIfEnabled() {
         if (extractJsonObjectField(sub, "fan", val)) { isAutoMode = false; fanState = parseBoolStr(val); }
         if (extractJsonObjectField(sub, "growLight", val)) { isAutoMode = false; growLightState = parseBoolStr(val); }
         if (extractJsonObjectField(sub, "buzzer", val)) { isAutoMode = false; buzzerState = parseBoolStr(val); }
+        if (extractJsonObjectField(sub, "roofMode", val)) roofAutoMode = val.equalsIgnoreCase("AUTO");
+        if (extractJsonObjectField(sub, "roofOpen", val)) { roofAutoMode = false; moveRoofServo(parseBoolStr(val) ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG); }
         needEval = true;
       }
     }
@@ -1838,6 +1923,11 @@ void handleApiControl() {
     isAutoMode = false;
     buzzerState = parseBoolStr(val);
   }
+  if (extractParamValue("roofMode", val)) roofAutoMode = val.equalsIgnoreCase("AUTO");
+  if (extractParamValue("roofOpen", val)) {
+    roofAutoMode = false;
+    moveRoofServo(parseBoolStr(val) ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+  }
 
   // Respond-First: aktifkan GPIO & kirim JSON instan (<5 ms), OLED menyusul di loop()
   evaluateSystemLogic();
@@ -1913,13 +2003,22 @@ bool isPlaceholderWifiConfig() {
   return (strlen(WIFI_SSID) == 0 || strcmp(WIFI_SSID, "NAMA_HOTSPOT_ANDA") == 0);
 }
 
+void onWiFiEventHandler(WiFiEvent_t event, WiFiEventInfo_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    lastWifiDisconnectReason = info.wifi_sta_disconnected.reason;
+    wifiDisconnectPending = true;
+  }
+}
+
 void startCleanAccessPoint(int channel) {
   IPAddress apIp(192, 168, 4, 1);
   IPAddress apMask(255, 255, 255, 0);
   WiFi.softAPConfig(apIp, apIp, apMask);
 
   if (WiFi.softAP(AP_SSID, AP_PASSWORD, channel, 0, AP_MAX_CLIENTS)) {
+    currentApChannel = channel;
     // Captive portal DNS: bantu HP/Laptop langsung membuka 192.168.4.1 tanpa error "No Internet"
+    if (apCaptivePortalActive) dnsServer.stop();
     dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
     dnsServer.start(53, "*", apIp);
     apCaptivePortalActive = true;
@@ -1931,28 +2030,33 @@ void startCleanAccessPoint(int channel) {
 }
 
 void connectToWiFi() {
+  static bool wifiEventsRegistered = false;
   Serial.println();
-  // Bersihkan sesi Wi-Fi lama di NVS (mencegah bug stuck WL_DISCONNECTED saat ganti SSID)
-  WiFi.persistent(false);
-  WiFi.disconnect(true, true);
-  delay(120);
+  if (!wifiEventsRegistered) {
+    WiFi.onEvent(onWiFiEventHandler);
+    wifiEventsRegistered = true;
+  }
 
-  // Turunkan TX power sedikit ke 15 dBm: tetap kuat 10-15m tapi cegah brownout/drop arus USB
-  WiFi.setSleep(false);
+  // Jangan hapus kalibrasi RF di flash; matikan persist tulis SSID berulang
+  WiFi.persistent(false);
 
   if (WIFI_AP_ONLY_MODE || isPlaceholderWifiConfig()) {
     WiFi.mode(WIFI_AP);
-    WiFi.setTxPower(WIFI_POWER_15dBm);
+    WiFi.setSleep(false);
+    WiFi.setTxPower(WIFI_POWER_17dBm);
     startCleanAccessPoint(AP_CHANNEL);
     refreshWifiMetaCache();
-    Serial.println(F("[OK] Mode AP Murni aktif (100% stabil, bebas bentrok channel). Buka http://192.168.4.1/"));
+    Serial.println(F("[OK] Mode AP Murni aktif (instan < 1d). Buka http://192.168.4.1/"));
     return;
   }
 
-  // Langkah 1: Coba konek STA murni dulu agar tidak bentrok channel dengan AP
-  WiFi.mode(WIFI_STA);
-  WiFi.setTxPower(WIFI_POWER_15dBm);
-  WiFi.setAutoReconnect(false); // Jangan scan liar di background jika gagal
+  // Nyalakan AP + STA langsung sejak detik ke-0 agar AP langsung bisa diakses tanpa nunggu scan STA
+  // Matikan autoReconnect driver agar tidak melakukan scan 13-channel terus-menerus yang memutus AP
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.setSleep(false);
+  WiFi.setTxPower(WIFI_POWER_17dBm);
+  WiFi.setAutoReconnect(false);
+  startCleanAccessPoint(AP_CHANNEL);
 
   Serial.print(F("Menghubungkan ke Hotspot 2.4GHz: "));
   Serial.println(WIFI_SSID);
@@ -1961,29 +2065,27 @@ void connectToWiFi() {
   bool blinkPhase = false;
   unsigned long startAttempt = millis();
   while (WiFi.status() != WL_CONNECTED && (millis() - startAttempt) < WIFI_BOOT_WAIT_MS) {
+    if (apCaptivePortalActive) dnsServer.processNextRequest();
+    server.handleClient();
     blinkPhase = !blinkPhase;
     writeLed(PIN_LED4_BLUE, blinkPhase);
-    delay(200);
+    delay(150);
     Serial.print('.');
   }
 
   writeLed(PIN_LED4_BLUE, false);
   lastHwTemp = -1;
+  refreshWifiMetaCache();
 
-  if (WiFi.status() == WL_CONNECTED) {
-    // Berhasil konek Hotspot! Aktifkan AP di CHANNEL YANG SAMA agar 0 konflik radio
+  if (cachedStaConnected) {
     int staCh = WiFi.channel();
-    if (staCh < 1 || staCh > 13) staCh = AP_CHANNEL;
-
-    WiFi.setAutoReconnect(true);
-    WiFi.mode(WIFI_AP_STA);
-    WiFi.setTxPower(WIFI_POWER_15dBm);
-    startCleanAccessPoint(staCh);
-    refreshWifiMetaCache();
-
+    if (staCh >= 1 && staCh <= 13 && staCh != currentApChannel) {
+      // Samakan channel AP dengan Hotspot agar 0 bentrok radio
+      startCleanAccessPoint(staCh);
+    }
     Serial.println(F("\n[OK] Hotspot Terhubung!"));
     Serial.printf("[OK] IP Hotspot : http://%s/ (Ch %d | RSSI %d dBm)\n",
-                  cachedActiveIp, staCh, cachedRssi);
+                  cachedActiveIp, WiFi.channel(), cachedRssi);
     Serial.println(F("[OK] IP AP      : http://192.168.4.1/"));
     for (int i = 0; i < 2; i++) {
       writeLed(PIN_LED3_GREEN, true);  delay(80);
@@ -1991,23 +2093,16 @@ void connectToWiFi() {
     }
     lastHwPump = -1;
   } else {
-    // Hotspot tidak ditemukan -> MATIKAN STA TOTAL dan pindah ke PURE WIFI_AP!
-    // Ini menghilangkan bug radio lompat-lompat channel yang bikin HP/laptop gagal konek ke AP!
-    Serial.println(F("\n[INFO] Hotspot tidak ditemukan (pastikan 2.4 GHz WPA2)."));
-    Serial.println(F("[OK] Beralih ke Mode PURE AP (100% stabil untuk HP & Laptop)..."));
-    WiFi.disconnect(true, true);
-    delay(100);
-    WiFi.mode(WIFI_AP);
-    WiFi.setTxPower(WIFI_POWER_15dBm);
-    startCleanAccessPoint(AP_CHANNEL);
-    refreshWifiMetaCache();
+    // Tetap biarkan STA mencoba di background secara berkala bila tidak ada klien AP,
+    // sehingga jika Hotspot HP baru dinyalakan belakangan ESP32 tetap otomatis terhubung!
+    Serial.println(F("\n[INFO] Hotspot belum terhubung saat boot (cek 2.4GHz). AP 192.168.4.1 siap & STA retry background aktif."));
   }
 }
 
 void setup() {
   Serial.begin(115200);
   delay(100);
-  Serial.println(F("\n=== PENYIRAMAN OTOMATIS & MINI GREENHOUSE ESP32 V4 (FAST-RESPONSE) ==="));
+  Serial.printf("\n=== SMART GREENHOUSE ESP32 V4 | Reset Reason: %d ===\n", (int)esp_reset_reason());
 
   // Anti-Glitch Boot: tulis level idle SEBELUM mengatur pin sebagai OUTPUT
   writeRelay(false);
@@ -2023,6 +2118,8 @@ void setup() {
   pinMode(PIN_LED2_YELLOW, OUTPUT);
   pinMode(PIN_LED3_GREEN, OUTPUT);
   pinMode(PIN_LED4_BLUE, OUTPUT);
+  pinMode(PIN_ROOF_SERVO, OUTPUT);
+  digitalWrite(PIN_ROOF_SERVO, LOW);
 
   uint8_t btnModeType = BUTTON_ACTIVE_LOW ? INPUT_PULLUP : INPUT;
 
@@ -2114,6 +2211,7 @@ void loop() {
     dnsServer.processNextRequest();
   }
   server.handleClient();
+  serviceRoofServo();
   unsigned long now = millis();
   handlePhysicalButtons(now);
   updateBuzzerPattern(now);
@@ -2140,11 +2238,36 @@ void loop() {
     updateEdgeMlModel(now);
   }
 
-  // Tugas 3 (Tiap 1000 ms): Refresh cache IP/RSSI (tanpa background scan yang memutus AP!)
+  if (wifiDisconnectPending) {
+    wifiDisconnectPending = false;
+    Serial.printf("[WIFI-EVT] Hotspot terputus! Reason=%u (201=SSID tdk ketemu, 15/202=Sandi salah, 8/200=Sinyal/AP HP mati)\n",
+                  (unsigned int)lastWifiDisconnectReason);
+  }
+
+  // Tugas 3 (Tiap 1000 ms): Refresh cache IP/RSSI & retry background STA jika belum konek + AP kosong
+  static unsigned long lastStaRetryMs = 0;
   if (now - lastWifiMetaMs >= WIFI_META_INTERVAL_MS) {
     lastWifiMetaMs = now;
+    bool prevSta = cachedStaConnected;
     refreshWifiMetaCache();
     oledDirty = true;
+
+    if (!prevSta && cachedStaConnected) {
+      int staCh = WiFi.channel();
+      if (staCh >= 1 && staCh <= 13 && staCh != currentApChannel) {
+        startCleanAccessPoint(staCh);
+      }
+      Serial.printf("[WIFI] Hotspot terhubung! IP: http://%s/ (Ch %d | RSSI %d dBm)\n",
+                    cachedActiveIp, staCh, cachedRssi);
+    }
+
+    if (!WIFI_AP_ONLY_MODE && !isPlaceholderWifiConfig() && !cachedStaConnected &&
+        cachedApClients == 0 && irrPhase != IRR_PULSING && (now - lastStaRetryMs >= WIFI_STA_RETRY_MS)) {
+      lastStaRetryMs = now;
+      Serial.println(F("[WIFI] Mencoba hubung ulang ke Hotspot 2.4GHz..."));
+      WiFi.disconnect(false);
+      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    }
   }
 
   // Tugas 4 (Deferred OLED): Perbarui hanya baris berubah setelah respons HTTP selesai
@@ -2152,8 +2275,10 @@ void loop() {
     updateOledDisplay();
   }
 
-  // Tugas 5 (Tiap 2000 ms): Sinkronisasi Cloud Vercel (jika CLOUD_BASE_URL diisi & ada internet)
-  if (strlen(CLOUD_BASE_URL) > 0 && cachedStaConnected && (now - lastCloudSyncMs >= CLOUD_SYNC_INTERVAL_MS)) {
+  // Tugas 5 (Tiap 4000 ms): Sinkronisasi Cloud Vercel (lewati saat pompa aktif agar durasi 1d presisi)
+  if (strlen(CLOUD_BASE_URL) > 0 && cachedStaConnected &&
+      irrPhase != IRR_PULSING && (long)(now - pumpBlankUntilMs) >= 0 &&
+      (now - lastCloudSyncMs >= CLOUD_SYNC_INTERVAL_MS)) {
     lastCloudSyncMs = now;
     syncToCloudIfEnabled();
     server.handleClient();
