@@ -40,8 +40,8 @@ function defaultState() {
       buzzer: false,
       roofOpen: false,
       roofAuto: true,
-      roofDeg: 60,
-      roofClosedDeg: 60,
+      roofDeg: 100,
+      roofClosedDeg: 100,
       roofOpenDeg: 0,
     },
     thresholds: {

@@ -124,12 +124,12 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define LED_ACTIVE_LOW          false // Ubah ke true jika LED onboard menyala pada logika LOW
 #define BUTTON_ACTIVE_LOW       true  // Ubah ke false jika tombol aktif ke 3.3V (bukan GND)
 #define LDR_INVERTED            false // Ubah ke true jika nilai LDR terbalik saat ditutup tangan
-#define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (0-180 deg)
-#define ROOF_CLOSED_DEG         60    // Default awal sudut tutup sebelum dikalibrasi di NVS
-#define ROOF_OPEN_DEG           0     // Default awal sudut buka sebelum dikalibrasi di NVS
+#define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (100->0 deg = naik 100 deg)
+#define ROOF_CLOSED_DEG         100   // Posisi atap tertutup default 100 deg (ruang gerak penuh 100 deg ke 0 deg)
+#define ROOF_OPEN_DEG           0     // Posisi atap terbuka maksimal ke atas (100 deg -> 0 deg)
 #define ROOF_STEP_DEG           1     // Gerak perlahan default 1 derajat per langkah (AUTO & tombol)
-#define ROOF_STEP_INTERVAL_MS   20UL  // Jeda 20 ms per 1 deg (~1.2-1.8 detik)
-#define ROOF_HOLD_MS            450UL // Tahan sinyal LEDC 50 Hz 450 ms setelah sampai target, lalu detach
+#define ROOF_STEP_INTERVAL_MS   20UL  // Jeda 20 ms per 1 deg (~2.0 detik penuh)
+#define ROOF_HOLD_MS            650UL // Tahan sinyal LEDC 50 Hz 650 ms setelah sampai target, lalu detach
 
 // Deadband (Hysteresis) & Closed-Loop Pulse-Soak Irrigation (Anti-Chattering)
 #define HYST_SOIL_PCT           3      // Minimum deadband tanah (%)
@@ -604,7 +604,7 @@ void serviceRoofServo() {
 
 void moveRoofServo(int targetDeg, bool smooth = true) {
   if (!ENABLE_SERVO) return;
-  targetDeg = constrain(targetDeg, 0, 180); // Bebas 0-180 deg agar mudah kalibrasi sudut Tutup & Buka
+  targetDeg = constrain(targetDeg, min(ROOF_CLOSED_DEG, ROOF_OPEN_DEG), max(ROOF_CLOSED_DEG, ROOF_OPEN_DEG)); // Rentang aman 0-100 deg
   if (targetDeg != roofTargetDeg) {
     roofSmoothMove = smooth;
     roofTargetDeg = targetDeg;
@@ -823,8 +823,8 @@ void loadThresholdsFromNvs() {
   int calVer        = prefs.getInt("soilCalVer", 1);
   tankFullMm        = prefs.getInt("tankFull", TANK_DIST_FULL_MM);
   tankEmptyMm       = prefs.getInt("tankEmpty", TANK_DIST_EMPTY_MM);
-  roofClosedDeg     = constrain(prefs.getInt("roofClose", ROOF_CLOSED_DEG), 0, 180);
-  roofOpenDeg       = constrain(prefs.getInt("roofOpen", ROOF_OPEN_DEG), 0, 180);
+  roofClosedDeg     = ROOF_CLOSED_DEG;
+  roofOpenDeg       = ROOF_OPEN_DEG;
   roofCurrentDeg    = roofClosedDeg;
   roofTargetDeg     = roofClosedDeg;
   if (calVer < SOIL_CAL_VERSION || abs(soilAdcDry - soilAdcWet) < 50) {
@@ -879,12 +879,6 @@ void saveThresholdsToNvs() {
   if (prefs.getInt("tankEmpty", -1) != tankEmptyMm) {
     prefs.putInt("tankEmpty", tankEmptyMm);
   }
-  if (prefs.getInt("roofClose", -1) != roofClosedDeg) {
-    prefs.putInt("roofClose", roofClosedDeg);
-  }
-  if (prefs.getInt("roofOpen", -1) != roofOpenDeg) {
-    prefs.putInt("roofOpen", roofOpenDeg);
-  }
   prefs.end();
 }
 
@@ -915,23 +909,6 @@ void applySoilCalibrationAction(const char* action) {
   } else if (strcasecmp(action, "reset") == 0) {
     soilAdcDry = SOIL_ADC_DRY;
     soilAdcWet = SOIL_ADC_WET;
-  }
-}
-
-void applyRoofCalibrationAction(const char* action) {
-  if (strcasecmp(action, "closed") == 0) {
-    roofClosedDeg = constrain(roofTargetDeg, 0, 180);
-    roofOpen = (roofTargetDeg != roofClosedDeg);
-    fanState = roofOpen;
-  } else if (strcasecmp(action, "open") == 0) {
-    roofOpenDeg = constrain(roofTargetDeg, 0, 180);
-    roofOpen = (roofTargetDeg != roofClosedDeg);
-    fanState = roofOpen;
-  } else if (strcasecmp(action, "reset") == 0) {
-    roofClosedDeg = ROOF_CLOSED_DEG;
-    roofOpenDeg   = ROOF_OPEN_DEG;
-    roofOpen = (roofTargetDeg != roofClosedDeg);
-    fanState = roofOpen;
   }
 }
 
@@ -1866,9 +1843,6 @@ void syncToCloudIfEnabled() {
         if (extractJsonObjectField(sub, "calibTank", val)) {
           applyTankCalibrationAction(val.c_str());
         }
-        if (extractJsonObjectField(sub, "calibRoof", val)) {
-          applyRoofCalibrationAction(val.c_str());
-        }
         bool hasPreset = false;
         if (extractJsonObjectField(sub, "profile", val)) {
           val.toUpperCase();
@@ -2061,10 +2035,6 @@ void handleApiThreshold() {
   }
   if (extractParamValue("calibTank", val)) {
     applyTankCalibrationAction(val.c_str());
-    didCalib = true;
-  }
-  if (extractParamValue("calibRoof", val)) {
-    applyRoofCalibrationAction(val.c_str());
     didCalib = true;
   }
 
