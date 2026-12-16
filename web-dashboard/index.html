@@ -14,7 +14,7 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=10" />
+  <link rel="stylesheet" href="style.css?v=11" />
 </head>
 <body>
   <div class="app-shell">
@@ -370,11 +370,11 @@ GET /api/status ...</pre>
                 <span class="act-name">Atap Servo SG90 &amp; Suhu Tinggi</span>
                 <span class="pin-code">Servo 23 / LED4 27 / Btn4</span>
               </div>
-              <div class="act-desc">Otomatis buka ke 0&deg; (naik penuh 100&deg; dari posisi tutup 100&deg;, selaras LED4 Biru), atau geser manual 100&deg;&ndash;0&deg;.</div>
+              <div class="act-desc">Otomatis buka ke 120&deg; (horn 45&deg;&rarr;165&deg;, selaras LED4 Biru), atau geser manual 0&ndash;120&deg;.</div>
               <div class="servo-slider-row">
                 <label for="inpRoofDeg" class="mono">Sudut Atap:</label>
-                <input id="inpRoofDeg" class="servo-range" type="range" min="0" max="100" step="5" value="0" disabled />
-                <span id="roofDegVal" class="mono servo-deg">100&deg;</span>
+                <input id="inpRoofDeg" class="servo-range" type="range" min="0" max="120" step="5" value="0" disabled />
+                <span id="roofDegVal" class="mono servo-deg">0&deg;</span>
               </div>
             </div>
             <button id="btnActFan" class="act-toggle" type="button" data-actuator="fan" aria-pressed="false" disabled>
@@ -480,6 +480,6 @@ GET /api/status ...</pre>
     </footer>
   </div>
 
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>

@@ -40,9 +40,9 @@ function defaultState() {
       buzzer: false,
       roofOpen: false,
       roofAuto: true,
-      roofDeg: 100,
-      roofClosedDeg: 100,
-      roofOpenDeg: 0,
+      roofDeg: 45,
+      roofClosedDeg: 45,
+      roofOpenDeg: 165,
     },
     thresholds: {
       maxTemp: 31.0,

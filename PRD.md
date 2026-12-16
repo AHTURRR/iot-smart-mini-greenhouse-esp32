@@ -179,7 +179,7 @@ flowchart LR
 ### C. Aturan Teknis Wajib
 1. Semua sensor analog wajib berada pada **`ADC1`** (`GPIO 32–39`); `ADC2` tidak dapat dibaca saat Wi-Fi aktif.
 2. Saat proses *Upload* atau boot, **`Button4` (`GPIO 12`) tidak boleh ditekan**, dan untuk flashing board berbasis `CH9102` gunakan **Upload Speed `115200`** serta lepas sementara beban `5V` Servo/Pompa bila terjadi gagal erase/upload.
-3. Batasi sudut gerak servo (`ROOF_CLOSED_DEG = 100`, `ROOF_OPEN_DEG = 0`) dengan posisi horn tutup disesuaikan di `100°` agar atap terangkat penuh `100°` ke atas menuju `0°` tanpa menabrak rangka.
+3. Batasi sudut gerak servo (`ROOF_CLOSED_DEG = 45`, `ROOF_OPEN_DEG = 165`, rentang angkat `+120°`, ditampilkan `0°–120°` di Web Dashboard & OLED) sesuai jarak mekanik engsel kardus agar tuas tidak menabrak rangka.
 
 ---
 
@@ -224,7 +224,7 @@ Ambang batas dan hasil kalibrasi disimpan permanen di Flash NVS (`Preferences` n
 2. **Penyiraman *Closed-Loop Pulse & Soak* + *Fault Lock*:** Saat `drySoilLatched == true` dan `tankLevel >= 15%` (`!lowTankAlert`), pompa menyiram singkat **`1 detik` (`PULSE_ON_MS = 1000 ms`)** lalu menunggu air meresap **`5 detik` (`PULSE_SOAK_MS = 5000 ms`)** hingga tanah mencapai `>= effectiveStopSoil`. Jika setelah `3` siklus (`MAX_NO_GAIN_PULSES = 3`) kelembapan tanah tidak naik minimal **`+3%` (`MIN_SOIL_GAIN_PCT = 3`)**, pompa dikunci (`IRR_FAULT`) dengan alarm `Selang lepas / pompa buntu / probe tidak meresap`.
 3. **Proteksi Pompa Kering:** Jika `tankValid && tankLevel < 15%` (`HYST_TANK_PCT = 3%`, pulih di `>= 18%`), pompa dipaksa `OFF` di mode `AUTO` maupun `MANUAL`.
 4. **Grow Light & Kuota Cahaya:** `lightPercent < threshMinLight` (`HYST_LIGHT_PCT = 3%`) menyalakan `LED2` Kuning, kecuali `lightRestActive == true` (kuota jam terang harian habis).
-5. **Atap Servo SG90 & Indikator Suhu Tinggi:** Jika `dhtValid && temperatureC > threshMaxTemp` (default `31.0 °C`, mati saat `<= threshMaxTemp - 0.5 °C`), `highTempLatched` aktif → **`LED4` Biru ON** dan **Servo SG90 membuka atap ke `0°` (`ROOF_OPEN_DEG`)**; ketika suhu kembali sejuk, `LED4` OFF dan **Servo menutup ke `100°` (`ROOF_CLOSED_DEG`)**.
+5. **Atap Servo SG90 & Indikator Suhu Tinggi:** Jika `dhtValid && temperatureC > threshMaxTemp` (default `31.0 °C`, mati saat `<= threshMaxTemp - 0.5 °C`), `highTempLatched` aktif → **`LED4` Biru ON** dan **Servo SG90 membuka atap ke `165°` hardware (`ROOF_OPEN_DEG`, tampil `120°` di dashboard)**; ketika suhu kembali sejuk, `LED4` OFF dan **Servo menutup ke `45°` hardware (`ROOF_CLOSED_DEG`, tampil `0°` di dashboard)**.
 6. **Alarm Kritis (`LED1` Merah + `Buzzer`):** Aktif saat `irrFaultLatched`, atau `lowTankAlert` (terutama saat tanah kering), atau `temperatureC >= threshMaxTemp + 2.0 °C` (`>= 33.0 °C` pada default `CABAI`), atau `(highTempLatched && drySoilLatched)`.
 
 ### FR-02B Edge Machine Learning Ringan (Berjalan Lokal di ESP32)
@@ -236,11 +236,11 @@ Ambang batas dan hasil kalibrasi disimpan permanen di Flash NVS (`Preferences` n
 - **Statistik Pemakaian Air:** Menghitung `wateringCount`, `pumpSecTotal`, estimasi volume (`~18 mL/detik`), dan sisa siklus siram (`estCyclesLeft`).
 - **Kalibrasi *Zero-Code* dari Web (NVS):** Tombol `Set Kering (0%)`, `Set Basah (100%)`, `Reset Default` untuk tanah (`calibSoil`), serta `Set Penuh (100%)`, `Set Kosong (0%)`, `Reset Default` untuk wadah air (`calibTank`), tersimpan permanen di NVS.
 
-### FR-03 & FR-03A Kendali Manual & Servo Atap (`100° → 0°`, Kenaikan Penuh `100°`)
+### FR-03 & FR-03A Kendali Manual & Servo Atap (`45° → 165°` Hardware, Tampil `0°–120°`)
 - Mode `MANUAL` diaktifkan lewat dashboard (klik mode `MANUAL` atau langsung mengoperasikan salah satu aktuator/slider) maupun via `Button1–4` fisik.
 - **Kendali Servo SG90 (`GPIO 23`) Hybrid via Hardware LEDC PWM (`50 Hz`, `14-bit`):**
-  - Mode **Otomatis (`AUTO`) & Tombol Default (`BUKA/TUTUP`, `Button4`):** Servo bergerak **naik/turun secara perlahan** (`ROOF_STEP_DEG = 1°` setiap `ROOF_STEP_INTERVAL_MS = 20 ms`, `~2.0 detik` penuh) antara `ROOF_CLOSED_DEG = 100°` ↔ `ROOF_OPEN_DEG = 0°`.
-  - Mode **Slider Manual (`Sudut Atap` `100°–0°` via `roofDeg`):** Servo bergerak **instan (*real-time*)** mengikuti posisi slider (`throttle 60 ms`) menuju sudut target, kemudian PWM ditahan `ROOF_HOLD_MS = 650 ms` dan `ledcDetach`.
+  - Mode **Otomatis (`AUTO`) & Tombol Default (`BUKA/TUTUP`, `Button4`):** Servo bergerak **naik/turun secara perlahan** (`ROOF_STEP_DEG = 1°` setiap `ROOF_STEP_INTERVAL_MS = 20 ms`, `~2.4 detik` penuh) antara `ROOF_CLOSED_DEG = 45°` (tampil `0°`) ↔ `ROOF_OPEN_DEG = 165°` (tampil `120°`).
+  - Mode **Slider Manual (`Sudut Atap` `0°–120°` via `roofDeg` `45–165`):** Servo bergerak **instan (*real-time*)** mengikuti posisi slider (`throttle 60 ms`) menuju sudut target, kemudian PWM ditahan `ROOF_HOLD_MS = 700 ms` dan `ledcDetach`.
   - Memilih mode `AUTO` kembali (`Button1` atau tombol `AUTO` di Web) mengaktifkan ulang `roofAutoMode = true`.
 
 ### FR-04 Status Kondisi Sistem
@@ -308,7 +308,7 @@ Berdasarkan temuan langsung pada board ESP32 DevKitC V4 (`Core 4.0.0`):
 | GET | `/`, `/index.html` | Dashboard Web GZIP PROGMEM | — |
 | GET | `/api/status` | Status penuh (sensor, aktuator, agronomi, ML, irigasi, analitik, edge) | — |
 | GET | `/api/debug` | Ringkasan teks diagnostik (ADC, VPD, alasan pompa, pin, heap) | — |
-| POST/GET | `/api/control` | Ubah mode atau aktuator | `mode`, `pump`, `fan`, `growLight`, `buzzer`, `roofOpen`, `roofMode`, `roofDeg` (`0–100`), `resetFault` |
+| POST/GET | `/api/control` | Ubah mode atau aktuator | `mode`, `pump`, `fan`, `growLight`, `buzzer`, `roofOpen`, `roofMode`, `roofDeg` (`45–165`), `resetFault` |
 | POST/GET | `/api/threshold` | Ubah ambang, profil, atau kalibrasi NVS | `profile`, `maxTemp`, `minSoil`, `stopSoil`, `minLight`, `maxLightHours`, `calibSoil`, `calibTank` |
 | POST | `/api/ingest` *(Cloud)* | Terima telemetri dari ESP32 & kirim `pendingControl`/`pendingThreshold` | JSON state + header opsional `X-Device-Key` |
 
@@ -334,7 +334,7 @@ Berdasarkan temuan langsung pada board ESP32 DevKitC V4 (`Core 4.0.0`):
   "tankValid": true,
   "soilPin": 34,
   "sensors": { "temperature": 29.4, "humidity": 64.0, "light": 72, "soil": 32, "tankLevel": 85, "lowTankAlert": false, "rawLdr": 2949, "rawSoil": 2791, "rawTankMm": 24 },
-  "actuators": { "pump": true, "fan": false, "growLight": false, "buzzer": false, "roofOpen": false, "roofAuto": true, "roofDeg": 100, "roofClosedDeg": 100, "roofOpenDeg": 0 },
+  "actuators": { "pump": true, "fan": false, "growLight": false, "buzzer": false, "roofOpen": false, "roofAuto": true, "roofDeg": 45, "roofClosedDeg": 45, "roofOpenDeg": 165 },
   "thresholds": { "maxTemp": 31.0, "minSoil": 30, "stopSoil": 45, "minLight": 35, "maxLightHours": 12.0 },
   "agronomy": { "profile": "CABAI", "vpd": 1.48, "vpdZone": "IDEAL", "vpdOffset": 0, "effectiveMinSoil": 30, "effectiveStopSoil": 45, "lightHours": 0.12, "maxLightHours": 12.0, "lightRestActive": false },
   "ml": { "samples": 20, "slopePerMin": -0.45, "timeToDryMin": 0.0, "trend": "SUDAH_KERING", "zScore": -0.21, "anomaly": false, "anomalyReason": "NORMAL" },
@@ -353,7 +353,7 @@ Berdasarkan temuan langsung pada board ESP32 DevKitC V4 (`Core 4.0.0`):
 2. **Banner Status & Kartu 5 Sensor:** Kelembapan tanah (kartu utama dengan sumber `GPIO 34`), level air wadah, suhu udara, kelembapan udara, dan cahaya, ditambah strip Agronomi (`VPD`, profil aktif), Edge ML (`Time-to-Dry`, `Z-Score`), serta *Plant Health Score*.
 3. **Panel Kendali Aktuator (`Kendali Aktuator Board`):**
    - Otomatis **terkunci (`is-locked` / `disabled`)** bila `OFFLINE` / belum ada data masuk.
-   - Mode `AUTO` / `MANUAL`, Pompa Irigasi (dengan status `PULSING`/`RESAP`/`CUT-OFF`/`FAULT` + tombol `Reset Anomali`), *Grow Light*, **Atap Servo SG90 & Suhu Tinggi** (tombol `BUKA`/`TUTUP` + slider **`Sudut Atap` `100°–0°`** *real-time*), Alarm Kritis, 1-Klik Profil Tanaman, Form Threshold, dan Kalibrasi *Zero-Code* NVS.
+   - Mode `AUTO` / `MANUAL`, Pompa Irigasi (dengan status `PULSING`/`RESAP`/`CUT-OFF`/`FAULT` + tombol `Reset Anomali`), *Grow Light*, **Atap Servo SG90 & Suhu Tinggi** (tombol `BUKA`/`TUTUP` + slider **`Sudut Atap` `0°–120°`** *real-time* memetakan servo `45°–165°`), Alarm Kritis, 1-Klik Profil Tanaman, Form Threshold, dan Kalibrasi *Zero-Code* NVS.
 4. **Grafik Canvas Lokal, OLED Mirror, Event Log, & Ekspor CSV.**
 
 ### B. OLED 0.96" `SSD1306` (8 Baris)

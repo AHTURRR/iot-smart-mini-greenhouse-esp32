@@ -124,12 +124,12 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define LED_ACTIVE_LOW          false // Ubah ke true jika LED onboard menyala pada logika LOW
 #define BUTTON_ACTIVE_LOW       true  // Ubah ke false jika tombol aktif ke 3.3V (bukan GND)
 #define LDR_INVERTED            false // Ubah ke true jika nilai LDR terbalik saat ditutup tangan
-#define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (100->0 deg = naik 100 deg)
-#define ROOF_CLOSED_DEG         100   // Posisi atap tertutup default 100 deg (ruang gerak penuh 100 deg ke 0 deg)
-#define ROOF_OPEN_DEG           0     // Posisi atap terbuka maksimal ke atas (100 deg -> 0 deg)
+#define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (45->165 deg = 0->120 deg UI)
+#define ROOF_CLOSED_DEG         45    // Posisi horn putih saat tutup = 45 deg hardware (tampil 0 deg di dashboard)
+#define ROOF_OPEN_DEG           165   // Posisi buka maksimal (+120 deg dari 45 deg = 165 deg, tampil 120 deg)
 #define ROOF_STEP_DEG           1     // Gerak perlahan default 1 derajat per langkah (AUTO & tombol)
-#define ROOF_STEP_INTERVAL_MS   20UL  // Jeda 20 ms per 1 deg (~2.0 detik penuh)
-#define ROOF_HOLD_MS            650UL // Tahan sinyal LEDC 50 Hz 650 ms setelah sampai target, lalu detach
+#define ROOF_STEP_INTERVAL_MS   20UL  // Jeda 20 ms per 1 deg (~2.4 detik penuh)
+#define ROOF_HOLD_MS            700UL // Tahan sinyal LEDC 50 Hz 700 ms setelah sampai target, lalu detach
 
 // Deadband (Hysteresis) & Closed-Loop Pulse-Soak Irrigation (Anti-Chattering)
 #define HYST_SOIL_PCT           3      // Minimum deadband tanah (%)
@@ -526,7 +526,7 @@ void updateOledDisplay() {
   snprintf(line, sizeof(line), "P:%-3s G:%-3s R:%3d",
            pmpTag,
            growLightState ? "ON" : "OFF",
-           roofTargetDeg);
+           constrain(roofTargetDeg - ROOF_CLOSED_DEG, 0, 120));
   oledDrawTextLine(6, line);
 
   snprintf(line, sizeof(line), "%-6s|%-4.4s|AP:%u",
@@ -604,7 +604,7 @@ void serviceRoofServo() {
 
 void moveRoofServo(int targetDeg, bool smooth = true) {
   if (!ENABLE_SERVO) return;
-  targetDeg = constrain(targetDeg, min(ROOF_CLOSED_DEG, ROOF_OPEN_DEG), max(ROOF_CLOSED_DEG, ROOF_OPEN_DEG)); // Rentang aman 0-100 deg
+  targetDeg = constrain(targetDeg, min(ROOF_CLOSED_DEG, ROOF_OPEN_DEG), max(ROOF_CLOSED_DEG, ROOF_OPEN_DEG)); // Rentang 45-165 deg (0-120 deg UI)
   if (targetDeg != roofTargetDeg) {
     roofSmoothMove = smooth;
     roofTargetDeg = targetDeg;
