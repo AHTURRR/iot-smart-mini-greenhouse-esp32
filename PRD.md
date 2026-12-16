@@ -238,9 +238,9 @@ Ambang batas dan hasil kalibrasi disimpan permanen di Flash NVS (`Preferences` n
 
 ### FR-03 & FR-03A Kendali Manual & Servo Atap Responsif (`0°–90°`)
 - Mode `MANUAL` diaktifkan lewat dashboard (klik mode `MANUAL` atau langsung mengoperasikan salah satu aktuator/slider) maupun via `Button1–4` fisik.
-- **Kendali Servo SG90 (`GPIO 23`) via Hardware LEDC PWM (`50 Hz`, `14-bit`):**
-  - Pada pengujian awal sempat dicoba gerak bertahap lambat (`1° / 25 ms`), namun hasil evaluasi langsung oleh pengguna memilih **respons kontrol servo instan (*real-time*)**: begitu sudut target (`0°–90°`) berubah lewat slider **`Sudut Atap`**, tombol **`BUKA/TUTUP`**, atau **`Button4` (`GPIO 12`)**, `moveRoofServo()` langsung menuliskan sinyal PWM hardware ke sudut target tersebut (`pulseUs = 500 + (deg * 1900) / 180`), ditahan selama **`ROOF_HOLD_MS = 600 ms`**, lalu `ledcDetach` agar servo tenang tanpa dengung dan hemat daya.
-  - Pada sisi Web Dashboard (`app.js`), geseran slider mengirim perintah `roofDeg` secara langsung tiap **`60 ms`** (*live throttling*) serta mengirim posisi akhir pada `change`/`pointerup`/`touchend`.
+- **Kendali Servo SG90 (`GPIO 23`) Hybrid via Hardware LEDC PWM (`50 Hz`, `14-bit`):**
+  - Mode **Otomatis (`AUTO`) & Tombol Default (`BUKA/TUTUP`, `Button4`):** Servo bergerak **naik/turun secara perlahan** (`ROOF_STEP_DEG = 1°` setiap `ROOF_STEP_INTERVAL_MS = 20 ms`, selesai penuh `0° ↔ 90°` dalam **`~1,8 detik`**) sehingga atap terbuka/tertutup lembut tanpa membanting engsel kardus.
+  - Mode **Slider Manual (`Sudut Atap` `0°–90°` via `roofDeg`):** Servo bergerak **instan (*real-time*)** langsung menuju derajat yang digeser di dashboard (`throttle 60 ms`), lalu sinyal PWM ditahan `ROOF_HOLD_MS = 450 ms` dan `ledcDetach` agar servo tenang tanpa dengung.
   - Memilih mode `AUTO` kembali (`Button1` atau tombol `AUTO` di Web) mengaktifkan ulang `roofAutoMode = true`.
 
 ### FR-04 Status Kondisi Sistem

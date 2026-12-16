@@ -127,7 +127,9 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (0-90 deg)
 #define ROOF_CLOSED_DEG         0     // Sudut atap tertutup penuh (0 deg)
 #define ROOF_OPEN_DEG           90    // Sudut atap terbuka penuh saat suhu > maxTemp (90 deg)
-#define ROOF_HOLD_MS            600UL // Tahan sinyal LEDC 50 Hz 600 ms agar servo tuntas ke posisi, lalu detach
+#define ROOF_STEP_DEG           1     // Gerak perlahan default 1 derajat per langkah (AUTO & tombol)
+#define ROOF_STEP_INTERVAL_MS   20UL  // Jeda 20 ms per 1 deg (~1.8 detik untuk 0 <-> 90 deg)
+#define ROOF_HOLD_MS            450UL // Tahan sinyal LEDC 50 Hz 450 ms setelah sampai target, lalu detach
 
 // Deadband (Hysteresis) & Closed-Loop Pulse-Soak Irrigation (Anti-Chattering)
 #define HYST_SOIL_PCT           3      // Minimum deadband tanah (%)
@@ -275,7 +277,9 @@ bool growLightState = false; // LED2 Kuning (2)
 bool buzzerState    = false; // Buzzer (13) + LED1 Merah (4)
 bool roofAutoMode   = true;
 bool roofOpen       = false;
+int roofCurrentDeg  = ROOF_CLOSED_DEG;
 int roofTargetDeg   = ROOF_CLOSED_DEG;
+bool roofSmoothMove = true;
 int lastServicedRoofDeg = -1;
 unsigned long roofLastMoveMs = 0;
 
@@ -550,39 +554,63 @@ void writeRoofServoAngle(int deg) {
   ledcWrite(PIN_ROOF_SERVO, duty);
 }
 
-// Respons instan langsung ke sudut target memakai hardware LEDC 50 Hz (tanpa jalan pelan)
+// Opsi 1 Hybrid: mode AUTO & tombol BUKA/TUTUP gerak perlahan (1 deg/20ms ~1.8d),
+// sedangkan slider Sudut Atap (roofDeg) langsung menuju sudut pilihan secara instan.
 void serviceRoofServo() {
   static bool pwmAttached = false;
+  static unsigned long lastStepMs = 0;
   static unsigned long holdStartMs = 0;
+  static bool waitingDetach = false;
   unsigned long now = millis();
   if (!ENABLE_SERVO) return;
 
-  if (roofTargetDeg != lastServicedRoofDeg) {
-    lastServicedRoofDeg = roofTargetDeg;
+  bool needInitialAlign = (lastServicedRoofDeg < 0);
+  if (needInitialAlign || roofCurrentDeg != roofTargetDeg) {
+    if (needInitialAlign || !roofSmoothMove) {
+      roofCurrentDeg = roofTargetDeg;
+    } else {
+      if (now - lastStepMs < ROOF_STEP_INTERVAL_MS) return;
+      if (roofCurrentDeg < roofTargetDeg) {
+        roofCurrentDeg = min(roofTargetDeg, roofCurrentDeg + ROOF_STEP_DEG);
+      } else {
+        roofCurrentDeg = max(roofTargetDeg, roofCurrentDeg - ROOF_STEP_DEG);
+      }
+    }
+
     if (!pwmAttached) {
       pwmAttached = ledcAttach(PIN_ROOF_SERVO, 50, 14);
     }
     if (pwmAttached) {
-      writeRoofServoAngle(roofTargetDeg);
+      writeRoofServoAngle(roofCurrentDeg);
     }
+    lastServicedRoofDeg = roofCurrentDeg;
+    lastStepMs = now;
     holdStartMs = now;
+    waitingDetach = (roofCurrentDeg == roofTargetDeg);
+    return;
   }
 
-  if (pwmAttached && (now - holdStartMs >= ROOF_HOLD_MS)) {
+  if (pwmAttached && waitingDetach && (now - holdStartMs >= ROOF_HOLD_MS)) {
     ledcDetach(PIN_ROOF_SERVO);
     pinMode(PIN_ROOF_SERVO, OUTPUT);
     digitalWrite(PIN_ROOF_SERVO, LOW);
     pwmAttached = false;
+    waitingDetach = false;
     roofLastMoveMs = now;
   }
 }
 
-void moveRoofServo(int targetDeg) {
+void moveRoofServo(int targetDeg, bool smooth = true) {
   if (!ENABLE_SERVO) return;
   targetDeg = constrain(targetDeg, ROOF_CLOSED_DEG, ROOF_OPEN_DEG);
-  roofTargetDeg = targetDeg;
-  roofOpen = (targetDeg > ROOF_CLOSED_DEG);
-  serviceRoofServo(); // Langsung kirim sudut ke hardware detik itu juga
+  if (targetDeg != roofTargetDeg) {
+    roofSmoothMove = smooth;
+    roofTargetDeg = targetDeg;
+  }
+  roofOpen = (roofTargetDeg > ROOF_CLOSED_DEG);
+  if (!smooth || lastServicedRoofDeg < 0) {
+    serviceRoofServo(); // Slider manual / boot awal langsung eksekusi detik itu juga
+  }
 }
 
 void applyHardwareOutputs() {
@@ -1788,7 +1816,7 @@ void syncToCloudIfEnabled() {
         if (extractJsonObjectField(sub, "roofDeg", val)) {
           isAutoMode = false;
           roofAutoMode = false;
-          moveRoofServo(val.toInt());
+          moveRoofServo(val.toInt(), false);
           fanState = (roofTargetDeg > ROOF_CLOSED_DEG);
         }
         needEval = true;
@@ -1978,7 +2006,7 @@ void handleApiControl() {
   if (extractParamValue("roofDeg", val)) {
     isAutoMode = false;
     roofAutoMode = false;
-    moveRoofServo(val.toInt());
+    moveRoofServo(val.toInt(), false);
     fanState = (roofTargetDeg > ROOF_CLOSED_DEG);
   }
 
@@ -2328,9 +2356,10 @@ void loop() {
     updateOledDisplay();
   }
 
-  // Tugas 5 (Tiap 4000 ms): Sinkronisasi Cloud Vercel (lewati saat pompa aktif agar durasi 1d presisi)
+  // Tugas 5 (Tiap 4000 ms): Sinkronisasi Cloud Vercel (lewati saat pompa aktif atau servo sedang menyapu perlahan)
   if (strlen(CLOUD_BASE_URL) > 0 && cachedStaConnected &&
-      irrPhase != IRR_PULSING && (long)(now - pumpBlankUntilMs) >= 0 &&
+      irrPhase != IRR_PULSING && (roofCurrentDeg == roofTargetDeg) &&
+      (long)(now - pumpBlankUntilMs) >= 0 &&
       (now - lastCloudSyncMs >= CLOUD_SYNC_INTERVAL_MS)) {
     lastCloudSyncMs = now;
     syncToCloudIfEnabled();
