@@ -19,10 +19,10 @@
 | **Antarmuka Cloud** | Web Dashboard Vercel (`https://iot-smart-mini-greenhouse-esp32.vercel.app/`) dengan penyimpanan state Redis |
 
 ### Ringkasan Eksekutif
-Sistem ini merupakan prototipe **Mini Greenhouse** skala meja berbasis **ESP32 DevKitC V4** yang memantau **5 parameter inti** (kelembapan tanah, level air wadah, suhu udara, kelembapan udara, dan intensitas cahaya), mengendalikan **pompa irigasi** secara otomatis (*Pulse & Soak* 1 detik siram / 5 detik resap + proteksi air habis), menyalakan **Grow Light** saat kurang cahaya, mengaktifkan **alarm kritis**, serta membuka/menutup **atap berengsel menggunakan Servo SG90 (`60°–150°`)**.
+Sistem ini merupakan prototipe **Mini Greenhouse** skala meja berbasis **ESP32 DevKitC V4** yang memantau **5 parameter inti** (kelembapan tanah, level air wadah, suhu udara, kelembapan udara, dan intensitas cahaya), mengendalikan **pompa irigasi** secara otomatis (*Pulse & Soak* 1 detik siram / 5 detik resap + proteksi air habis), menyalakan **Grow Light** saat kurang cahaya, mengaktifkan **alarm kritis**, serta membuka/menutup **atap berengsel menggunakan Servo SG90 (`60°` tutup ↔ `0°` buka)**.
 
 Berbeda dari rancangan awal `v2.0` (yang sempat menonaktifkan servo dan hanya mengandalkan mode simulasi lokal), versi aktual **`v3.1`** menerapkan tiga peningkatan utama berdasarkan hasil pengembangan dan uji perangkat keras nyata:
-1. **Integrasi Servo SG90 Responsif (`GPIO 23`):** Atap otomatis membuka (`150°`) saat suhu DHT11 melebihi batas maksimum (`> maxTemp`, default `31.0 °C`) dan menutup (`60°`) saat suhu turun (`<= maxTemp - 0.5 °C`), selaras dengan `LED4` Biru (`GPIO 27`). Pada mode `MANUAL`, sudut atap (`60°–150°`) dapat dikendalikan instan secara *real-time* melalui slider di dashboard maupun `Button4`.
+1. **Integrasi Servo SG90 Responsif (`GPIO 23`):** Atap otomatis membuka (`0°`, arah putar balik dari titik awal tutup `60°`) saat suhu DHT11 melebihi batas maksimum (`> maxTemp`, default `31.0 °C`) dan menutup (`60°`) saat suhu turun (`<= maxTemp - 0.5 °C`), selaras dengan `LED4` Biru (`GPIO 27`). Pada mode `MANUAL`, sudut atap (`60°–0°`) dapat dikendalikan instan secara *real-time* melalui slider di dashboard maupun `Button4`.
 2. **Prinsip Data Nyata (*Anti-Gimmick*):** Mode simulasi browser dinonaktifkan; bila tidak ada data masuk dari ESP32 (`OFFLINE`), seluruh tombol kontrol dan slider otomatis terkunci (`disabled`) dan pembacaan tampil `--`.
 3. **Arsitektur *Hybrid Edge + Cloud* & Stabilisasi Perangkat Keras:** Tetap beroperasi penuh secara lokal melalui Access Point mandiri `SmartGreenhouse-ESP32` (`192.168.4.1`) dan `mDNS` (`greenhouse.local`) tanpa ketergantungan internet, sekaligus mendukung sinkronisasi ke Vercel Cloud untuk pemantauan dan kendali jarak jauh.
 
@@ -41,12 +41,12 @@ Penyiraman tanaman secara manual sering terlambat, berlebihan, atau terlewat, se
 ### C. Tujuan
 1. Membangun prototipe mini greenhouse terintegrasi yang menghubungkan 5 sensor inti, 4 kelompok aktuator + servo atap, layar OLED, tombol fisik, dan Web Dashboard.
 2. Menerapkan irigasi *closed-loop Pulse & Soak* (`1 detik` siram / `5 detik` resap) dengan *ADC blanking*, filter median + EMA, dan verifikasi kenaikan kelembapan tanah.
-3. Menggerakkan panel atap kardus ringan menggunakan Servo SG90 (`GPIO 23`) melalui PWM hardware **LEDC `50 Hz`** secara otomatis saat suhu panas (`> maxTemp`) maupun manual `60°–150°`.
+3. Menggerakkan panel atap kardus ringan menggunakan Servo SG90 (`GPIO 23`) melalui PWM hardware **LEDC `50 Hz`** secara otomatis saat suhu panas (`> maxTemp`) maupun manual `60°–0°`.
 4. Menjaga keterhubungan jaringan lokal tanpa internet (`WIFI_AP_STA` + Captive Portal + mDNS) sekaligus mendukung sinkronisasi Cloud Vercel dengan mekanisme *failure backoff*.
 5. Mendokumentasikan seluruh perubahan, temuan *debugging* perangkat keras/firmware, dan hasil verifikasi sebagai landasan penyusunan laporan UAS.
 
 ### D. Gambaran Sistem dan Alur Penggunaan
-Prototipe menggunakan **All-in-One Trainer Kit ESP32 V4**, breadboard/kabel jumper untuk menjangkau objek tanaman, satu pot tanaman kecil, wadah air mini (tinggi nominal `16 cm`), pompa celup mini `5V`, serta maket rangka/kardus mini greenhouse dengan panel atap berengsel yang digerakkan oleh Servo SG90 (`60°–150°`).
+Prototipe menggunakan **All-in-One Trainer Kit ESP32 V4**, breadboard/kabel jumper untuk menjangkau objek tanaman, satu pot tanaman kecil, wadah air mini (tinggi nominal `16 cm`), pompa celup mini `5V`, serta maket rangka/kardus mini greenhouse dengan panel atap berengsel yang digerakkan oleh Servo SG90 (`60°–0°`).
 
 Alur kerja sistem:
 1. Saat ESP32 menyala, sistem langsung mengaktifkan Access Point **`SmartGreenhouse-ESP32`** (`192.168.4.1`) pada mode `WIFI_AP_STA` sambil mencoba tersambung ke hotspot 2.4 GHz yang dikonfigurasi (`WIFI_SSID`) tanpa memblokir akses lokal.
@@ -54,8 +54,8 @@ Alur kerja sistem:
 3. Pada mode **`AUTO`**:
    - **Irigasi *Pulse & Soak*:** Jika kelembapan tanah stabil di bawah `effectiveMinSoil` selama `3` pembacaan beruntun dan air wadah `>= 15%`, pompa menyala **`1 detik`** (`PULSING`) lalu mati **`5 detik`** (`SOAKING`) hingga tanah mencapai `effectiveStopSoil`.
    - **Pencahayaan:** Jika intensitas cahaya `< minLight` dan kuota jam terang harian belum tercapai, `LED2` Kuning (*Grow Light*) menyala.
-   - **Atap & Suhu Tinggi:** Jika suhu DHT11 `> maxTemp` (`31.0 °C`), `LED4` Biru menyala dan Servo SG90 membuka atap ke **`150°`**; saat suhu turun ke `<= maxTemp - 0.5 °C`, `LED4` padam dan atap menutup ke **`60°`**.
-4. Pada mode **`MANUAL`**: Operator mengendalikan Pompa, *Grow Light*, Atap Servo (`60°–150°` via slider/tombol `BUKA/TUTUP`), dan *Buzzer* langsung dari Web Dashboard maupun `Button1–4` fisik. Proteksi pompa kering (`< 15%`) tetap aktif memblokir pompa.
+   - **Atap & Suhu Tinggi:** Jika suhu DHT11 `> maxTemp` (`31.0 °C`), `LED4` Biru menyala dan Servo SG90 membuka atap ke **`0°`**; saat suhu turun ke `<= maxTemp - 0.5 °C`, `LED4` padam dan atap menutup ke **`60°`**.
+4. Pada mode **`MANUAL`**: Operator mengendalikan Pompa, *Grow Light*, Atap Servo (`60°–0°` via slider/tombol `BUKA/TUTUP`), dan *Buzzer* langsung dari Web Dashboard maupun `Button1–4` fisik. Proteksi pompa kering (`< 15%`) tetap aktif memblokir pompa.
 
 ### E. Batas dan Asumsi Prototipe
 - Tinggi wadah nominal `16 cm` (`TANK_DIST_EMPTY_MM = 160`, `TANK_DIST_FULL_MM = 0`) bersifat acuan awal; persentase level air sebenarnya bergantung pada kalibrasi jarak aktual HC-SR04 (`Set Penuh` / `Set Kosong` di NVS).
@@ -80,7 +80,7 @@ Alur kerja sistem:
 | **B.1** | ESP32 + tema (penyiraman tanaman otomatis) | Penyiraman tanaman otomatis + monitoring & atap otomatis mini greenhouse |
 | **B.2** | Terhubung jaringan lokal; internet tidak wajib | Mode ganda `WIFI_AP_STA`: AP mandiri `SmartGreenhouse-ESP32` (`192.168.4.1`) + STA hotspot 2.4 GHz + `mDNS` (`greenhouse.local`) |
 | **B.3** | Antarmuka web/Android, data tampil dan update otomatis | Dashboard polling `/api/status` otomatis tiap `1 detik` tanpa reload |
-| **B.4** | Aktuator: jelaskan mekanisme otomatis/lewat antarmuka | Pompa (relay), Servo atap `60°–150°`, Grow light, indikator suhu (`LED4`), alarm; `AUTO` berbasis sensor & `MANUAL` via web/tombol |
+| **B.4** | Aktuator: jelaskan mekanisme otomatis/lewat antarmuka | Pompa (relay), Servo atap `60°–0°`, Grow light, indikator suhu (`LED4`), alarm; `AUTO` berbasis sensor & `MANUAL` via web/tombol |
 | **B.5** | Judul, nilai + satuan, status sistem, waktu update/indikator koneksi | Header judul, 5 kartu sensor + satuan, banner status berwarna (`NORMAL`/`ACTIVE`/`CRITICAL`/`OFFLINE`), jam pembaruan & badge koneksi |
 | **C.1** | Prototipe berfungsi | Trainer Kit ESP32 V4 + breadboard/jumper + probe tanah + servo atap + pot & wadah air |
 | **C.2** | Kode ESP32 + web | `firmware/smart_greenhouse_esp32/*`, `web-dashboard/*`, `api/*` |
@@ -102,7 +102,7 @@ Alur kerja sistem:
 | **Ultrasonik `HC-SR04`** | **Trig `5`, Echo `18`** | Level air wadah (`%`, kalibrasi jarak penuh/kosong di NVS) |
 | **Relay 5V + `LED3` Hijau** | **`19`** / **`26`** | Saklar pompa air irigasi (`RELAY_ACTIVE_LOW = false`) + indikator pompa aktif |
 | **`LED2` Kuning** | **`2`** | Lampu *Grow Light* / indikator cahaya kurang *(strapping pin: jangan ditarik HIGH saat boot)* |
-| **Servo `SG90`** | **`23`** | Penggerak atap mini greenhouse (`60°–150°`) memakai LEDC hardware PWM `50 Hz` (`14-bit`) |
+| **Servo `SG90`** | **`23`** | Penggerak atap mini greenhouse (`60°` tutup ↔ `0°` buka) memakai LEDC hardware PWM `50 Hz` (`14-bit`) |
 | **`LED4` Biru** | **`27`** | Indikator suhu tinggi / atap terbuka (`selaras dengan status buka atap Servo GPIO 23`) |
 | **`LED1` Merah + `Buzzer`** | **`4`** / **`13`** | Alarm kondisi kritis (kedip/bunyi putus-putus tiap `450 ms`) |
 | **`Button1–4`** | **`33` / `25` / `14` / `12`** | `Btn1`: Mode `AUTO`/`MANUAL`, `Btn2`: Grow Light, `Btn3`: Pompa, `Btn4`: Buka/Tutup Atap & `LED4` (`GPIO 12` tidak boleh ditekan saat upload/boot) |
@@ -134,7 +134,7 @@ flowchart LR
         SONAR["HC-SR04 Level Air (Trig 5 / Echo 18)"]
         PUMP["Pompa Mini 5V + Selang"]
         SERVO["Servo SG90 (GPIO 23)"]
-        ROOF["Atap Berengsel 60°–150°"]
+        ROOF["Atap Berengsel 60°–0°"]
     end
     subgraph Board["Trainer Kit ESP32 DevKitC V4"]
         LDR["LDR Cahaya (GPIO 39)"]
@@ -179,7 +179,7 @@ flowchart LR
 ### C. Aturan Teknis Wajib
 1. Semua sensor analog wajib berada pada **`ADC1`** (`GPIO 32–39`); `ADC2` tidak dapat dibaca saat Wi-Fi aktif.
 2. Saat proses *Upload* atau boot, **`Button4` (`GPIO 12`) tidak boleh ditekan**, dan untuk flashing board berbasis `CH9102` gunakan **Upload Speed `115200`** serta lepas sementara beban `5V` Servo/Pompa bila terjadi gagal erase/upload.
-3. Batasi sudut gerak servo (`ROOF_CLOSED_DEG = 60`, `ROOF_OPEN_DEG = 150`) sesuai jarak mekanik engsel kardus agar tuas tidak menabrak rangka.
+3. Batasi sudut gerak servo (`ROOF_CLOSED_DEG = 60`, `ROOF_OPEN_DEG = 0`) sesuai jarak mekanik engsel kardus agar tuas tidak menabrak rangka.
 
 ---
 
@@ -224,7 +224,7 @@ Ambang batas dan hasil kalibrasi disimpan permanen di Flash NVS (`Preferences` n
 2. **Penyiraman *Closed-Loop Pulse & Soak* + *Fault Lock*:** Saat `drySoilLatched == true` dan `tankLevel >= 15%` (`!lowTankAlert`), pompa menyiram singkat **`1 detik` (`PULSE_ON_MS = 1000 ms`)** lalu menunggu air meresap **`5 detik` (`PULSE_SOAK_MS = 5000 ms`)** hingga tanah mencapai `>= effectiveStopSoil`. Jika setelah `3` siklus (`MAX_NO_GAIN_PULSES = 3`) kelembapan tanah tidak naik minimal **`+3%` (`MIN_SOIL_GAIN_PCT = 3`)**, pompa dikunci (`IRR_FAULT`) dengan alarm `Selang lepas / pompa buntu / probe tidak meresap`.
 3. **Proteksi Pompa Kering:** Jika `tankValid && tankLevel < 15%` (`HYST_TANK_PCT = 3%`, pulih di `>= 18%`), pompa dipaksa `OFF` di mode `AUTO` maupun `MANUAL`.
 4. **Grow Light & Kuota Cahaya:** `lightPercent < threshMinLight` (`HYST_LIGHT_PCT = 3%`) menyalakan `LED2` Kuning, kecuali `lightRestActive == true` (kuota jam terang harian habis).
-5. **Atap Servo SG90 & Indikator Suhu Tinggi:** Jika `dhtValid && temperatureC > threshMaxTemp` (default `31.0 °C`, mati saat `<= threshMaxTemp - 0.5 °C`), `highTempLatched` aktif → **`LED4` Biru ON** dan **Servo SG90 membuka atap ke `150°` (`ROOF_OPEN_DEG`)**; ketika suhu kembali sejuk, `LED4` OFF dan **Servo menutup ke `60°` (`ROOF_CLOSED_DEG`)**.
+5. **Atap Servo SG90 & Indikator Suhu Tinggi:** Jika `dhtValid && temperatureC > threshMaxTemp` (default `31.0 °C`, mati saat `<= threshMaxTemp - 0.5 °C`), `highTempLatched` aktif → **`LED4` Biru ON** dan **Servo SG90 membuka atap ke `0°` (`ROOF_OPEN_DEG`)**; ketika suhu kembali sejuk, `LED4` OFF dan **Servo menutup ke `60°` (`ROOF_CLOSED_DEG`)**.
 6. **Alarm Kritis (`LED1` Merah + `Buzzer`):** Aktif saat `irrFaultLatched`, atau `lowTankAlert` (terutama saat tanah kering), atau `temperatureC >= threshMaxTemp + 2.0 °C` (`>= 33.0 °C` pada default `CABAI`), atau `(highTempLatched && drySoilLatched)`.
 
 ### FR-02B Edge Machine Learning Ringan (Berjalan Lokal di ESP32)
@@ -236,11 +236,11 @@ Ambang batas dan hasil kalibrasi disimpan permanen di Flash NVS (`Preferences` n
 - **Statistik Pemakaian Air:** Menghitung `wateringCount`, `pumpSecTotal`, estimasi volume (`~18 mL/detik`), dan sisa siklus siram (`estCyclesLeft`).
 - **Kalibrasi *Zero-Code* dari Web:** Tombol `Set Kering (0%)`, `Set Basah (100%)`, `Reset Default` untuk tanah (`calibSoil`), serta `Set Penuh (100%)`, `Set Kosong (0%)`, `Reset Default` untuk wadah air (`calibTank`), tersimpan permanen di NVS.
 
-### FR-03 & FR-03A Kendali Manual & Servo Atap Responsif (`60°–150°`)
+### FR-03 & FR-03A Kendali Manual & Servo Atap Responsif (`60°–0°`)
 - Mode `MANUAL` diaktifkan lewat dashboard (klik mode `MANUAL` atau langsung mengoperasikan salah satu aktuator/slider) maupun via `Button1–4` fisik.
 - **Kendali Servo SG90 (`GPIO 23`) Hybrid via Hardware LEDC PWM (`50 Hz`, `14-bit`):**
-  - Mode **Otomatis (`AUTO`) & Tombol Default (`BUKA/TUTUP`, `Button4`):** Servo bergerak **naik/turun secara perlahan** (`ROOF_STEP_DEG = 1°` setiap `ROOF_STEP_INTERVAL_MS = 20 ms`, selesai penuh `60° ↔ 150°` dalam **`~1,8 detik`**) sehingga atap terbuka/tertutup lembut tanpa membanting engsel kardus.
-  - Mode **Slider Manual (`Sudut Atap` `60°–150°` via `roofDeg`):** Servo bergerak **instan (*real-time*)** langsung menuju derajat yang digeser di dashboard (`throttle 60 ms`), lalu sinyal PWM ditahan `ROOF_HOLD_MS = 450 ms` dan `ledcDetach` agar servo tenang tanpa dengung.
+  - Mode **Otomatis (`AUTO`) & Tombol Default (`BUKA/TUTUP`, `Button4`):** Servo bergerak **naik/turun secara perlahan** (`ROOF_STEP_DEG = 1°` setiap `ROOF_STEP_INTERVAL_MS = 20 ms`, selesai penuh `60° ↔ 0°` dalam **`~1,2 detik`**) sehingga atap terbuka/tertutup lembut tanpa membanting engsel kardus.
+  - Mode **Slider Manual (`Sudut Atap` `60°–0°` via `roofDeg`):** Servo bergerak **instan (*real-time*)** langsung menuju derajat yang digeser di dashboard (`throttle 60 ms`), lalu sinyal PWM ditahan `ROOF_HOLD_MS = 450 ms` dan `ledcDetach` agar servo tenang tanpa dengung.
   - Memilih mode `AUTO` kembali (`Button1` atau tombol `AUTO` di Web) mengaktifkan ulang `roofAutoMode = true`.
 
 ### FR-04 Status Kondisi Sistem
@@ -263,7 +263,7 @@ Ambang batas dan hasil kalibrasi disimpan permanen di Flash NVS (`Preferences` n
 ```mermaid
 flowchart TD
     A["Scheduler Dual-Rate: cepat tiap 250 ms, DHT11 tiap 2000 ms"] --> B{"Mode AUTO?"}
-    B -- "Tidak (MANUAL)" --> M["Aktuator & Servo 60-150° ikut Web/Cloud/Btn1-4 (Proteksi air <15% tetap blokir pompa)"]
+    B -- "Tidak (MANUAL)" --> M["Aktuator & Servo 60-0° ikut Web/Cloud/Btn1-4 (Proteksi air <15% tetap blokir pompa)"]
     B -- "Ya (AUTO)" --> C{"Tanah stabil 3x < effectiveMinSoil?"}
     C -- "Ya & Air >=15%" --> E["Pulse & Soak: Pompa 1d ON -> 5d OFF (ADC blank 900ms) s.d. >= stopSoil / Fault 3x"]
     C -- "Air <15%" --> F["Pompa OFF + Alarm Air Habis"]
@@ -275,7 +275,7 @@ flowchart TD
     H -- "Tidak" --> J["LED2 OFF"]
     I --> K{"Suhu > maxTemp (histeresis 0.5°C)?"}
     J --> K
-    K -- "Ya" --> L["LED4 Biru ON + Servo Atap Buka 150° (LEDC 50Hz)"]
+    K -- "Ya" --> L["LED4 Biru ON + Servo Atap Buka 0° (LEDC 50Hz)"]
     K -- "Tidak" --> N["LED4 Biru OFF + Servo Atap Tutup 60°"]
     L --> O["Hitung Health Score, Edge ML, & Status Kritis"]
     N --> O
@@ -308,7 +308,7 @@ Berdasarkan temuan langsung pada board ESP32 DevKitC V4 (`Core 4.0.0`):
 | GET | `/`, `/index.html` | Dashboard Web GZIP PROGMEM | — |
 | GET | `/api/status` | Status penuh (sensor, aktuator, agronomi, ML, irigasi, analitik, edge) | — |
 | GET | `/api/debug` | Ringkasan teks diagnostik (ADC, VPD, alasan pompa, pin, heap) | — |
-| POST/GET | `/api/control` | Ubah mode atau aktuator | `mode`, `pump`, `fan`, `growLight`, `buzzer`, `roofOpen`, `roofMode`, `roofDeg` (`60–150`), `resetFault` |
+| POST/GET | `/api/control` | Ubah mode atau aktuator | `mode`, `pump`, `fan`, `growLight`, `buzzer`, `roofOpen`, `roofMode`, `roofDeg` (`0–60`), `resetFault` |
 | POST/GET | `/api/threshold` | Ubah ambang, profil, atau kalibrasi NVS | `profile`, `maxTemp`, `minSoil`, `stopSoil`, `minLight`, `maxLightHours`, `calibSoil`, `calibTank` |
 | POST | `/api/ingest` *(Cloud)* | Terima telemetri dari ESP32 & kirim `pendingControl`/`pendingThreshold` | JSON state + header opsional `X-Device-Key` |
 
@@ -353,7 +353,7 @@ Berdasarkan temuan langsung pada board ESP32 DevKitC V4 (`Core 4.0.0`):
 2. **Banner Status & Kartu 5 Sensor:** Kelembapan tanah (kartu utama dengan sumber `GPIO 34`), level air wadah, suhu udara, kelembapan udara, dan cahaya, ditambah strip Agronomi (`VPD`, profil aktif), Edge ML (`Time-to-Dry`, `Z-Score`), serta *Plant Health Score*.
 3. **Panel Kendali Aktuator (`Kendali Aktuator Board`):**
    - Otomatis **terkunci (`is-locked` / `disabled`)** bila `OFFLINE` / belum ada data masuk.
-   - Mode `AUTO` / `MANUAL`, Pompa Irigasi (dengan status `PULSING`/`RESAP`/`CUT-OFF`/`FAULT` + tombol `Reset Anomali`), *Grow Light*, **Atap Servo SG90 & Suhu Tinggi** (tombol `BUKA`/`TUTUP` + slider **`Sudut Atap` `60°–150°`** *real-time*), Alarm Kritis, 1-Klik Profil Tanaman, Form Threshold, dan Kalibrasi *Zero-Code* NVS.
+   - Mode `AUTO` / `MANUAL`, Pompa Irigasi (dengan status `PULSING`/`RESAP`/`CUT-OFF`/`FAULT` + tombol `Reset Anomali`), *Grow Light*, **Atap Servo SG90 & Suhu Tinggi** (tombol `BUKA`/`TUTUP` + slider **`Sudut Atap` `60°–0°`** *real-time*), Alarm Kritis, 1-Klik Profil Tanaman, Form Threshold, dan Kalibrasi *Zero-Code* NVS.
 4. **Grafik Canvas Lokal, OLED Mirror, Event Log, & Ekspor CSV.**
 
 ### B. OLED 0.96" `SSD1306` (8 Baris)
@@ -363,7 +363,7 @@ Menampilkan profil aktif, IP aktif, mDNS/AP/RSSI, kelembapan tanah & level air, 
 - `Button1` (`GPIO 33`): Toggle `AUTO` ↔ `MANUAL` (kembali ke `AUTO` mengaktifkan ulang `roofAutoMode` dan mereset fault).
 - `Button2` (`GPIO 25`): Toggle *Grow Light* (`LED2`).
 - `Button3` (`GPIO 14`): Toggle Pompa (`Relay 19` + `LED3`).
-- `Button4` (`GPIO 12`): Toggle Atap Servo (`60°` ↔ `150°`) bersama `LED4` Biru (`MANUAL`).
+- `Button4` (`GPIO 12`): Toggle Atap Servo (`60°` ↔ `0°`) bersama `LED4` Biru (`MANUAL`).
 
 ---
 
@@ -391,9 +391,9 @@ Menampilkan profil aktif, IP aktif, mDNS/AP/RSSI, kelembapan tanah & level air, 
 | **TC-04** | D.2, D.5 | Tanah `< effectiveMinSoil` dengan air `>= 15%` | Setelah 3 bacaan stabil, pompa menyiram bertahap `1 detik ON / 5 detik OFF` tanpa osilasi cepat, lalu berhenti di `>= effectiveStopSoil` |
 | **TC-05** | D.2, D.5 | Turunkan level air `< 15%` saat tanah kering | Pompa dipaksa `OFF`, buzzer + `LED1` aktif, status kritis air habis |
 | **TC-06** | D.2, D.5 | Tutup LDR hingga `< minLight` (`35%`) | `LED2` Kuning menyala, status `GROW LIGHT AKTIF - Cahaya Kurang` |
-| **TC-07** | D.2, D.5 | Hangatkan DHT11 hingga `> 31.0 °C`, lalu dinginkan `<= 30.5 °C` | Saat `> 31 °C`: `LED4` Biru ON & **Servo membuka atap ke `150°`**; saat `>= 33 °C` (atau `> 31 °C` + tanah kering): alarm kritis aktif; saat sejuk: `LED4` OFF & **atap menutup ke `60°`** |
+| **TC-07** | D.2, D.5 | Hangatkan DHT11 hingga `> 31.0 °C`, lalu dinginkan `<= 30.5 °C` | Saat `> 31 °C`: `LED4` Biru ON & **Servo membuka atap ke `0°`**; saat `>= 33 °C` (atau `> 31 °C` + tanah kering): alarm kritis aktif; saat sejuk: `LED4` OFF & **atap menutup ke `60°`** |
 | **TC-08** | D.4, B.4 | Uji mode `MANUAL` untuk Pompa, Grow Light, & Buzzer lewat Web/tombol | Aktuator merespons seketika; status Web sesuai kondisi fisik |
-| **TC-09** | D.4, D.5 | Geser slider `Sudut Atap` (`60°–150°`) dan klik `BUKA/TUTUP` / `Button4` di mode `MANUAL` | Servo SG90 langsung bergerak responsif ke derajat target tanpa jeda lambat maupun bergetar |
+| **TC-09** | D.4, D.5 | Geser slider `Sudut Atap` (`60°–0°`) dan klik `BUKA/TUTUP` / `Button4` di mode `MANUAL` | Servo SG90 langsung bergerak responsif ke derajat target tanpa jeda lambat maupun bergetar |
 | **TC-10** | D.5 | Buat `DHT11` gagal baca (`N/A`) sementara | Sistem menandai `dhtValid = false`, `VPD` aman (`0%` offset), atap tidak membuka paksa karena pembacaan error |
 | **TC-11** | D.5 | Simulasikan 3 siklus siram tanpa kenaikan tanah (`probe` di udara) | Sistem mengunci pompa (`IRR_FAULT` / `FAULT-LOCK`) agar air tidak meluap, dapat dipulihkan lewat `Reset Anomali` |
 | **TC-12** | D.5 | Uji simultan Servo SG90 + Pompa `5V` menggunakan catu `5V` eksternal | ESP32 tidak mengalami `Reset Reason: 15` (*brownout*) dan koneksi Wi-Fi tidak putus |

@@ -363,7 +363,7 @@
       state.actuators.roofAuto =
         data.actuators.roofAuto !== undefined ? Boolean(data.actuators.roofAuto) : state.mode === "AUTO";
       state.actuators.roofDeg =
-        parseOptionalNumber(data.actuators.roofDeg) ?? (state.actuators.roofOpen ? 150 : 60);
+        parseOptionalNumber(data.actuators.roofDeg) ?? (state.actuators.roofOpen ? 0 : 60);
     }
 
     if (data.thresholds && !isEditingThreshold) {
@@ -775,7 +775,7 @@
     const activeList = [];
     if (state.actuators.pump) activeList.push("Pompa ON");
     if (state.actuators.growLight) activeList.push("GrowLight ON");
-    if (state.actuators.fan || state.actuators.roofDeg > 60) {
+    if (state.actuators.fan || state.actuators.roofDeg !== 60) {
       activeList.push(`Atap ${state.actuators.roofDeg}°`);
     }
     if (state.actuators.buzzer) activeList.push("Alarm ON");
@@ -988,7 +988,7 @@
     const irr = state.irrigation;
     const pmp = irr.fault ? "FLT" : irr.phase === "PULSING" ? "PLS" : irr.phase === "SOAKING" ? "RSP" : state.actuators.pump ? "ON " : "OFF";
     const grw = state.actuators.growLight ? "ON " : "OFF";
-    const roofDeg = Math.round(state.actuators.roofDeg ?? (state.actuators.fan ? 150 : 60));
+    const roofDeg = Math.round(state.actuators.roofDeg ?? (state.actuators.fan ? 0 : 60));
 
     el.oledScreenPreview.textContent = [
       `GH V2 [${(state.agronomy.profile || "CABAI").slice(0, 7)}]`,
@@ -1338,16 +1338,18 @@
       el.btnActPump.querySelector(".act-state").textContent = "RESAP";
     }
     updateActuatorButton(el.btnActGrow, state.actuators.growLight, isLive);
-    const roofOpenNow = Boolean(state.actuators.fan || state.actuators.roofOpen || state.actuators.roofDeg > 60);
+    const roofOpenNow = Boolean(state.actuators.fan || state.actuators.roofOpen || state.actuators.roofDeg !== 60);
     updateActuatorButton(el.btnActFan, roofOpenNow, isLive);
     if (isLive) {
       el.btnActFan.querySelector(".act-state").textContent = roofOpenNow ? "BUKA" : "TUTUP";
     }
     if (el.inpRoofDeg && el.roofDegVal) {
       el.inpRoofDeg.disabled = !isLive;
-      const deg = isLive ? Math.round(state.actuators.roofDeg ?? (roofOpenNow ? 150 : 60)) : 60;
+      const deg = isLive
+        ? Math.max(0, Math.min(60, Math.round(state.actuators.roofDeg ?? (roofOpenNow ? 0 : 60))))
+        : 60;
       if (!isEditingRoofDeg) {
-        el.inpRoofDeg.value = String(deg);
+        el.inpRoofDeg.value = String(60 - deg);
         el.roofDegVal.textContent = isLive ? `${deg}°` : "--";
       }
     }
@@ -1465,16 +1467,21 @@
     let lastRoofSentAt = 0;
     let lastRoofSentDeg = -1;
 
+    const sliderToServoDeg = () => {
+      const travel = parseInt(el.inpRoofDeg.value, 10);
+      const safeTravel = Math.max(0, Math.min(60, Number.isNaN(travel) ? 0 : travel));
+      return 60 - safeTravel;
+    };
+
     const sendRoofDegNow = (force = false) => {
       if (!state.connected || el.inpRoofDeg.disabled) return;
-      const parsedDeg = parseInt(el.inpRoofDeg.value, 10);
-      const deg = Math.max(60, Math.min(150, Number.isNaN(parsedDeg) ? 60 : parsedDeg));
+      const deg = sliderToServoDeg();
       if (!force && deg === lastRoofSentDeg) return;
       lastRoofSentDeg = deg;
       lastRoofSentAt = Date.now();
       state.actuators.roofDeg = deg;
-      state.actuators.roofOpen = deg > 60;
-      state.actuators.fan = deg > 60;
+      state.actuators.roofOpen = deg !== 60;
+      state.actuators.fan = deg !== 60;
       sendEspControl({ mode: "MANUAL", roofDeg: String(deg) });
     };
 
@@ -1499,7 +1506,7 @@
 
     el.inpRoofDeg.addEventListener("input", () => {
       isEditingRoofDeg = true;
-      if (el.roofDegVal) el.roofDegVal.textContent = `${el.inpRoofDeg.value}°`;
+      if (el.roofDegVal) el.roofDegVal.textContent = `${sliderToServoDeg()}°`;
       const elapsed = Date.now() - lastRoofSentAt;
       if (elapsed >= 60) {
         if (roofSendTimer) {
