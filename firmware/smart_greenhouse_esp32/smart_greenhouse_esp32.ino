@@ -136,8 +136,8 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define HYST_TANK_PCT           3      // Cut-off < 15%, pulih >= 18%
 #define HYST_LIGHT_PCT          3      // Grow light ON < minLight, OFF >= minLight + 3%
 #define HYST_TEMP_C             0.5f   // LED4 ON > maxTemp, OFF <= maxTemp - 0.5 C
-#define PULSE_ON_MS             1000UL // Siram singkat 1 detik agar media kecil tidak kebanjiran
-#define PULSE_SOAK_MS           5000UL // Fase jeda resap per siklus (5 detik)
+#define PULSE_ON_MS             1000UL  // Siram singkat 1 detik agar media kecil tidak kebanjiran
+#define PULSE_SOAK_MS           10000UL // Fase jeda resap per siklus (10 detik)
 #define PUMP_ADC_BLANK_MS       900UL  // Abaikan bacaan ADC sesaat setelah relay berubah (anti-EMI sag)
 #define SOIL_CONFIRM_STREAK     3      // Wajib 3x baca stabil (750 ms) sebelum ubah status kering/lembap
 #define MAX_NO_GAIN_PULSES      3      // Maks 3 siklus tanpa kenaikan tanah -> kunci pompa (FAULT)
@@ -654,6 +654,10 @@ void updateBuzzerPattern(unsigned long now) {
 // ============================================================================
 // 5 sampel ADC1 (jeda 30 us), buang min & max, rata-rata 3 sampel tengah (~0.18 ms/pin)
 int readAdcFastTrimmed(uint8_t pin) {
+  // Buang 1 pembacaan awal agar kapasitor internal SAR ADC stabil setelah pindah channel mux (G39 <-> G34)
+  (void)analogRead(pin);
+  delayMicroseconds(60);
+
   int minVal = 4096;
   int maxVal = -1;
   long sum = 0;
@@ -1280,7 +1284,7 @@ void evaluateSystemLogic() {
                    ? "ON: PULSE SIRAM adaptif VPD tinggi (+5%)"
                    : "ON: PULSE SIRAM aktif (1 detik)";
   } else if (irrPhase == IRR_SOAKING) {
-    pumpReason = "OFF: JEDA RESAP 5 detik (verifikasi closed-loop)";
+    pumpReason = "OFF: JEDA RESAP 10 detik (verifikasi closed-loop)";
   } else {
     pumpReason = "OFF: AUTO tanah sudah cukup lembap (>= stopSoil)";
   }
@@ -2231,9 +2235,12 @@ void setup() {
   pinMode(PIN_TRIG, OUTPUT);
   pinMode(PIN_ECHO, INPUT);
 
-  pinMode(PIN_LDR, INPUT);
-  pinMode(PIN_POT_SOIL, INPUT);
+  // ESP32 Core 4.0.0: atur resolusi & attenuation default lalu warm-up analogRead()
+  // agar periman mengikat ADC_ONESHOT sebelum analogSetPinAttenuation() dipanggil.
   analogReadResolution(12);
+  analogSetAttenuation(ADC_11db);
+  (void)analogRead(PIN_LDR);
+  (void)analogRead(PIN_POT_SOIL);
   analogSetPinAttenuation(PIN_LDR, ADC_11db);
   analogSetPinAttenuation(PIN_POT_SOIL, ADC_11db);
 
@@ -2392,10 +2399,11 @@ void loop() {
     }
 
     Serial.printf(
-      "[SENSOR] Prof:%s | Tanah(G%d):%d%% (Eff:%d-%d%%) | Air:%s | Suhu:%s | RH:%s | VPD:%.2fkPa(%s) | Cahaya:%d%% (%.2fh) | Pump:%s | Mode:%s\n",
+      "[SENSOR] Prof:%s | Tanah(G%d):%d%% (Raw:%d | Eff:%d-%d%%) | Air:%s | Suhu:%s | RH:%s | VPD:%.2fkPa(%s) | Cahaya:%d%% (%.2fh) | Pump:%s | Mode:%s\n",
       plantProfile,
       PIN_POT_SOIL,
       soilMoisture,
+      rawSoilAdc,
       effectiveMinSoil,
       effectiveStopSoil,
       tankBuf,

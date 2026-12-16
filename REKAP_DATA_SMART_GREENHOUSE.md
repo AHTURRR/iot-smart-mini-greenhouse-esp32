@@ -15,14 +15,14 @@ Dokumen ini disusun sebagai rekap terpisah seluruh data, temuan kode, referensi 
      - `C:\Users\Advan Workplus\Downloads\Laporan_Project_Akhir_IoT_Smart_Greenhouse.docx` (versi awal `v1.0`)
      - `docs/PROPOSAL_IMPLEMENTASI_LAPANGAN.md` & `docs/Proposal_Prototipe_Awal_Smart_Greenhouse_Final.docx`
      - `PRD.md` (`v3.1`), `docs/PRD_SMART_GREENHOUSE.md`, `docs/PANDUAN_BOARD_DAN_PINOUT.md`, `docs/PANDUAN_PRESENTASI_UAS.md`
-2. **Perbedaan Penting antara Acuan Prompt (`v2.0`) dan Kode ESP32 Terakhir (`fc1a368`):**
-   - **Servo & Tombol Biru (`Button4`):** Pada commit `v2.0` (`2901fe7`), `ENABLE_SERVO = false` dan `Button4` (`GPIO 12`) hanya men-toggle `LED4` Biru (`GPIO 27`). Namun pada firmware terbaru di ruang kerja (`firmware/smart_greenhouse_esp32/smart_greenhouse_esp32.ino`, commit `fc1a368`), **`ENABLE_SERVO = true`** dan `Button4` mengendalikan **Servo SG90 (`GPIO 23`, `165° ↔ 45°`) sekaligus `LED4` Biru**.
-   - **Ambang Kelembapan Tanah:** Acuan prompt `UF-03`/`UF-05`/`Tabel 4.6` memakai batas **`< 40%` / `>= 40%`** (sesuai `2901fe7`: `threshMinSoil = 40`, histeresis `+3%`), sedangkan firmware terbaru (`fc1a368`) memakai profil default **`CABAI`** dengan **`minSoil = 30%`**, **`stopSoil = 45%`** (+ offset VPD `+5%` / `-3%`), serta siklus **`Pulse & Soak`** (`1 detik ON / 5 detik OFF`).
-   - **Interval Pembaruan Dasbor:** Target laporan/prompt dan `Serial` log memakai **`2 detik`**, sedangkan kode dasbor aktual (`web-dashboard/app.js` baris 4) melakukan polling `/api/status` setiap **`POLL_INTERVAL_MS = 1000 ms` (`1 detik`)**, dengan akuisisi cepat ESP32 **`250 ms`** dan `DHT11` **`2000 ms`**.
-3. **Status Perangkat Fisik Saat Pengambilan Data (`17 Desember 2026`):**
-   - Port serial `COM13` tidak terhubung ke PC (`The port 'COM13' does not exist`).
-   - Endpoint cloud `GET https://iot-smart-mini-greenhouse-esp32.vercel.app/api/status` mengembalikan `"connected": false`, `"cloudOnline": false`, `"hasData": false`.
-   - Oleh karena itu, seluruh pengujian fisik langsung (`UF-01`–`UF-08`, `Tabel 4.4`–`4.6`, serta tangkapan layar kondisi nyata terbaru) bertanda **`Belum diuji`** / **`Bukti belum tersedia`**.
+2. **Perbedaan Penting antara Acuan Prompt (`v2.0`) dan Kode ESP32 Terakhir (`fc1a368` + revisi lokal `17 Des 2026`):**
+   - **Servo & Tombol Biru (`Button4`):** Pada commit `v2.0` (`2901fe7`), `ENABLE_SERVO = false` dan `Button4` (`GPIO 12`) hanya men-toggle `LED4` Biru (`GPIO 27`). Namun pada firmware terbaru di ruang kerja (`firmware/smart_greenhouse_esp32/smart_greenhouse_esp32.ino`), **`ENABLE_SERVO = true`** dan `Button4` mengendalikan **Servo SG90 (`GPIO 23`, `165° ↔ 45°`) sekaligus `LED4` Biru**.
+   - **Ambang Kelembapan Tanah & Siklus Siram:** Acuan prompt `UF-03`/`UF-05`/`Tabel 4.6` memakai batas **`< 40%` / `>= 40%`** (`2901fe7`), sedangkan firmware ruang kerja saat ini memakai profil **`CABAI`** (`minSoil = 30%`, `stopSoil = 45%`), dan pada board aktif terpantau profil **`SUKULEN`** (`Eff: 20–35%` tersimpan di NVS), dengan siklus **`Pulse & Soak` terbaru `1 detik ON / 10 detik jeda resap`** (`PULSE_ON_MS = 1000UL`, `PULSE_SOAK_MS = 10000UL`).
+   - **Interval Pembaruan Dasbor:** Target laporan/prompt dan interval log `Serial` memakai **`2 detik`**, sedangkan kode dasbor aktual (`web-dashboard/app.js` baris 4) melakukan polling `/api/status` setiap **`POLL_INTERVAL_MS = 1000 ms` (`1 detik`)**, dengan akuisisi cepat ESP32 **`250 ms`** dan `DHT11` **`2000 ms`**.
+3. **Status Perangkat Fisik Saat Penangkapan Data (`17 Desember 2026, 02:19:24–02:19:38 WIB`):**
+   - **Serial `COM13` (`115200 baud`) TERHUBUNG & AKTIF:** Berhasil merekam **8 baris telemetri `[SENSOR]` beruntun** dengan nilai sensor nyata: **Suhu `28,5 °C`**, **RH `75,0 %`**, **VPD `0,97 kPa (IDEAL)`**, **Cahaya `56–57 %`**, **Air Wadah `51 %`**, **Tanah (`G34`) `0 %` (`Raw ADC: 3147–3152` > `SOIL_ADC_DRY = 2900`)**, **Pompa `OFF`**, **Mode `MANUAL`**, **Profil `SUKULEN` (`Eff: 20–35%`)**.
+   - **Wi-Fi STA & Cloud Vercel:** Log Serial ESP32 menampilkan `[WIFI-EVT] Hotspot terputus! Reason=201 (201=SSID tdk ketemu)` karena Hotspot HP `SSID "ESP32"` tidak aktif, dan `GET https://iot-smart-mini-greenhouse-esp32.vercel.app/api/status` mengembalikan `"connected": false`, `"cloudOnline": false`, `"hasData": false`.
+   - **Keterbatasan Sesi:** PC terhubung ke internet Wi-Fi `YUYUN YUNIARTI` sehingga tidak memutuskan internet untuk berpindah ke AP `SmartGreenhouse-ESP32` (`192.168.4.1`). Oleh karena itu **Tabel 4.4** dan sisi **Serial `UF-07`** kini sudah terisi data nyata `COM13`, sementara `UF-01`–`UF-06`, `UF-08`, sisi grafik browser `UF-07`, `Tabel 4.5`–`4.6`, serta tangkapan layar UI (`4.2`–`4.6`) tetap bertanda jujur **`Belum diuji`** / **`Bukti belum lengkap`**.
 
 ---
 
@@ -166,61 +166,63 @@ Diverifikasi dari `smart_greenhouse_esp32.ino` baris `102–104`, `136`, `672–
 | **4.2** | Foto alat terpasang memperlihatkan papan, sensor, pot, wadah, pompa, dan selang | `docs/assets/board_trainer_kit_esp32_v4.jpg` *(dan ilustrasi 3D konseptual `desain_3d_*.png` yang **tidak boleh dipakai**)* | **Bukti belum lengkap.** `board_trainer_kit_esp32_v4.jpg` adalah foto nyata PCB Trainer Kit di atas laptop, tetapi **tidak memperlihatkan pot tanaman, probe tanah tertancap, wadah air, pompa celup, dan selang terpasang**. Wajib ambil foto baru perangkat terangkai utuh. |
 | **4.3** | Dasbor laptop kondisi normal (4 nilai sensor, waktu, grafik, mode) | `docs/assets/dashboard_normal.png` | **Tidak valid untuk firmware terbaru / perlu pengambilan ulang.** Gambar menunjukkan UI versi lama (`26 Nov 2026`, `21.58.28`, IP `192.168.43.105`, masih menampilkan `Panel Simulator Demo`, `BME280/PIR/MQ-2`, `Servo 90°`) dan tidak berpasangan dengan foto perangkat nyata saat ini. |
 | **4.4** | Dasbor ponsel kondisi kritis (nilai pemicu, peringatan, status keluaran) | `docs/assets/dashboard_critical.png` | **Bukti belum tersedia (untuk tampilan ponsel & firmware terbaru).** `dashboard_critical.png` adalah tangkapan layar resolusi desktop versi lama (`26 Nov 2026`), bukan layar ponsel dan bukan UI terbaru. |
-| **4.5** | Respons `/api/status` dan kartu sensor pada siklus pembaruan yang sama | `—` | **Bukti belum tersedia.** Saat pengecekan (`17 Des 2026`), `COM13` tidak tersambung dan Vercel `/api/status` berstatus offline (`hasData: false`). |
+| **4.5** | Respons `/api/status` dan kartu sensor pada siklus pembaruan yang sama | `—` | **Bukti belum lengkap.** Saat pengecekan (`17 Des 2026, 02:19 WIB`), Serial `COM13` sudah aktif, namun Hotspot `"ESP32"` belum tersambung (`Reason=201`) sehingga Cloud Vercel `/api/status` masih mengembalikan `hasData: false` dan pasangan respons `/api/status` + tangkapan kartu web saat alat online belum diambil. |
 | **4.6** | Pengaturan ambang sebelum & sesudah perubahan berikut respons dasbor | `—` | **Bukti belum tersedia.** Belum ada tangkapan layar/log JSON sebelum & sesudah perubahan threshold pada perangkat nyata. |
 
 ---
 
 ## 5. Delapan Pengujian Fungsional (`UF-01` s.d. `UF-08`) — Tabel 4.2 & 4.3
 
-*Catatan perbedaan ambang di prompt vs kode:* Kolom kondisi masukan mengikuti daftar wajib `UF-01`–`UF-08` pada prompt (ambang tanah `40%`, interval target `2 detik`), sekaligus mencatat perilaku terprogram di `smart_greenhouse_esp32.ino` terbaru (`fc1a368`: default `CABAI` `minSoil = 30%`, `stopSoil = 45%`, `Pulse & Soak 1s/5s`, `Servo GPIO 23`, polling web `1000 ms`). Karena perangkat belum terhubung saat rekap ini dibuat, **seluruh 8 uji berstatus `Belum diuji`**.
+*Catatan perbedaan ambang di prompt vs kode:* Kolom kondisi masukan mengikuti daftar wajib `UF-01`–`UF-08` pada prompt (ambang tanah `40%`, interval target `2 detik`), sekaligus mencatat perilaku terprogram di `smart_greenhouse_esp32.ino` terbaru (default `CABAI` `minSoil = 30%`, `stopSoil = 45%`, `Pulse & Soak 1s ON / 10s OFF`, `Servo GPIO 23`, polling web `1000 ms`, dan pada perangkat aktif tersimpan profil NVS `SUKULEN` `Eff: 20–35%`). Dari penangkapan data langsung `COM13` (`17 Des 2026, 02:19 WIB`), **sisi Serial `UF-07` sudah terekam nyata (`Bukti belum lengkap` tanpa screenshot grafik web)**, sedangkan **7 skenario lainnya (`UF-01`–`UF-06`, `UF-08`) berstatus `Belum diuji`**.
 
-| ID | Kondisi Masukan & Parameter Diamati | Perilaku Terprogram di Kode (Bukan Hasil Uji Fisik) | Hasil Aktual Dasbor | Hasil Fisik Relevan | Status | Lokasi Bukti |
+| ID | Kondisi Masukan & Parameter Diamati | Perilaku Terprogram di Kode (Bukan Hasil Uji Fisik) | Hasil Aktual Dasbor / Serial | Hasil Fisik Relevan | Status | Lokasi Bukti |
 | :-: | :--- | :--- | :--- | :--- | :---: | :--- |
-| **UF-01** | Koneksi ESP32 & 4 nilai sensor + satuan pada dasbor | `WIFI_AP_STA` langsung aktifkan AP `SmartGreenhouse-ESP32` (`192.168.4.1`) & mDNS `greenhouse.local`; `app.js` mem-poll `/api/status` dan menampilkan Suhu (`°C`), RH (`% RH`), Cahaya (`%`), Tanah (`%`), + Air (`%`). | *Belum diuji* | *Belum diuji* | **Belum diuji** | Bukti belum tersedia |
-| **UF-02** | `LED2` Kuning saat cahaya `< 35%` dan saat kembali `>= 35%` | `threshMinLight = 35`, `HYST_LIGHT_PCT = 3` (`ON` saat `lightPercent < 35`, `OFF` saat `>= 38%` selama `!lightRestActive`). Menggerakkan `PIN_LED2_YELLOW` (`GPIO 2`). | *Belum diuji* | *Belum diuji* | **Belum diuji** | Bukti belum tersedia |
-| **UF-03** | Pompa, relai, `LED3` Hijau & aliran air saat tanah `< 40%`, `>= 40%`, serta pengaman air `< 15%` | **Catatan:** Di firmware `v2.0` (`2901fe7`) batasnya `< 40%` / `>= 43%`; di firmware terbaru (`fc1a368`) default `CABAI` memakai `< 30%` / `>= 45%` (+ VPD) dengan siram *Pulse & Soak* `1s ON / 5s OFF` (`Relay 19` + `LED3 26`), dan dipaksa `OFF` bila `tankValid && tankLevel < 15%` (`pulih >= 18%`). | *Belum diuji* | *Belum diuji* | **Belum diuji** | Bukti belum tersedia |
-| **UF-04** | `LED4` Biru pada `31 °C` dan `> 31 °C` setelah Wi-Fi tersambung | `threshMaxTemp = 31.0`, `HYST_TEMP_C = 0.5`: pada `31.0 °C` kondisi `temperatureC > 31.0` masih `false` (`LED4 OFF`); baru `ON` saat `> 31.0 °C` (`31.1 °C+`) dan mati di `<= 30.5 °C` (`GPIO 27`). Di `fc1a368`, juga membuka Servo atap (`GPIO 23`). | *Belum diuji* | *Belum diuji* | **Belum diuji** | Bukti belum tersedia |
+| **UF-01** | Koneksi ESP32 & 4 nilai sensor + satuan pada dasbor | `WIFI_AP_STA` langsung aktifkan AP `SmartGreenhouse-ESP32` (`192.168.4.1`) & mDNS `greenhouse.local`; `app.js` mem-poll `/api/status` dan menampilkan Suhu (`°C`), RH (`% RH`), Cahaya (`%`), Tanah (`%`), + Air (`%`). | *Serial `COM13` terbaca (`28,5°C`, `75,0%`, `56–57%`, `0%`, `51%`); tampilan web & Cloud Vercel (`hasData: false`) belum terhubung* | *Perangkat hidup di `COM13`, belum terhubung ke HP/Hotspot `ESP32`* | **Belum diuji** *(web)* | Log `COM13` `02:19:24` |
+| **UF-02** | `LED2` Kuning saat cahaya `< 35%` dan saat kembali `>= 35%` | `threshMinLight = 35`, `HYST_LIGHT_PCT = 3` (`ON` saat `lightPercent < 35`, `OFF` saat `>= 38%` selama `!lightRestActive`). Menggerakkan `PIN_LED2_YELLOW` (`GPIO 2`). | *Saat diam di `56–57%`, Grow Light sesuai kondisi normal (>= 35%); belum diuji menutup sensor `< 35%`* | *Belum diuji* | **Belum diuji** | Bukti belum tersedia |
+| **UF-03** | Pompa, relai, `LED3` Hijau & aliran air saat tanah `< 40%`, `>= 40%`, serta pengaman air `< 15%` | **Catatan:** Di firmware `v2.0` (`2901fe7`) batasnya `< 40%` / `>= 43%`; di firmware terbaru ruang kerja default `CABAI` memakai `< 30%` / `>= 45%` (+ VPD) dengan siram *Pulse & Soak* **`1s ON / 10s OFF`** (`Relay 19` + `LED3 26`), dan dipaksa `OFF` bila `tankValid && tankLevel < 15%` (`pulih >= 18%`). | *Mode saat capture `MANUAL` (`Pump:OFF`, `Air:51%`, `Tanah:0% Raw 3147–3152`); belum diuji alirkan air & potong `< 15%` di `AUTO`* | *Belum diuji* | **Belum diuji** | Bukti belum tersedia |
+| **UF-04** | `LED4` Biru pada `31 °C` dan `> 31 °C` setelah Wi-Fi tersambung | `threshMaxTemp = 31.0`, `HYST_TEMP_C = 0.5`: pada `31.0 °C` kondisi `temperatureC > 31.0` masih `false` (`LED4 OFF`); baru `ON` saat `> 31.0 °C` (`31.1 °C+`) dan mati di `<= 30.5 °C` (`GPIO 27`) serta membuka Servo atap (`GPIO 23`). | *Baseline terukur `28,5 °C` (di bawah `31 °C`); belum diuji pemanasan ke `31 °C` & `> 31 °C`* | *Belum diuji* | **Belum diuji** | Bukti belum tersedia |
 | **UF-05** | Pesan kritis, `LED1` Merah & buzzer saat suhu `>= 33 °C`, lalu suhu `32 °C` & tanah `< 40%` | `severeTemp` aktif jika `temperatureC >= 33.0` (`maxTemp + 2.0`), atau `highTempLatched && drySoilLatched` (`> 31 °C` & tanah kering `< effectiveMinSoil`). Memicu `alertLevel = "CRITICAL"`, `LED1` Merah (`GPIO 4`) `ON`, `Buzzer` (`GPIO 13`) beep tiap `450 ms`. | *Belum diuji* | *Belum diuji* | **Belum diuji** | Bukti belum tersedia |
 | **UF-06** | Perpindahan `AUTO`/`MANUAL` serta kendali lampu & pompa dari dasbor dan tombol fisik | `POST /api/control` maupun `Button1` (`33`), `Button2` (`25`), `Button3` (`14`) langsung mengubah mode dan `growLightState` (`GPIO 2`) / `pumpState` (`GPIO 19` + `26`). Di `MANUAL`, pompa tetap terblokir jika air `< 15%`. | *Belum diuji* | *Belum diuji* | **Belum diuji** | Bukti belum tersedia |
-| **UF-07** | Waktu pembaruan & grafik selama `10 detik` setelah pembacaan awal | `app.js:4` memakai `POLL_INTERVAL_MS = 1000 ms` (`1 detik`), berbeda dari target lama `2 detik` di laporan. Setiap respons memperbarui `lastSyncTime` dan menambah titik ke `history` (maks `25` titik). | *Belum diuji* | *Belum diuji* | **Belum diuji** | Bukti belum tersedia |
+| **UF-07** | Waktu pembaruan & grafik selama `10 detik` setelah pembacaan awal | `Serial` mencetak telemetri tiap **`2000 ms` (`2 detik`)**, sedangkan `app.js:4` memakai `POLL_INTERVAL_MS = 1000 ms` (`1 detik`) untuk pembaruan kartu & `history` grafik (maks `25` titik). | **Serial `COM13` (`02:19:24.466`–`02:19:34.460`):** 6 paket berurutan stabil dengan $\overline{\Delta t} = \mathbf{1,999\text{ detik}}$ *(sisi grafik & polling `1s` web belum diambil)* | *Alat mengirim stabil tiap `2 d` di UART USB* | **Bukti belum lengkap** | Tabel `UF-07` di bawah *(log `COM13`)* |
 | **UF-08** | Nilai satu ambang sebelum diubah, saat diubah, saat dipulihkan + respons keluaran `AUTO` | `POST /api/threshold` menyimpan ke NVS (`Preferences "greenhouse"`) via `saveThresholdsToNvs()` lalu `evaluateSystemLogic()` langsung mengevaluasi ulang keluaran `AUTO`. | *Belum diuji* | *Belum diuji* | **Belum diuji** | Bukti belum tersedia |
 
 ### Rekap Status Pengujian (`Total = 8`) & Analisis Sementara
 * **Berhasil:** `0`
 * **Gagal:** `0`
-* **Belum diuji:** `8` (`UF-01` s.d. `UF-08`)
-* **Bukti belum lengkap:** `0`
+* **Belum diuji:** `7` (`UF-01` s.d. `UF-06`, `UF-08`)
+* **Bukti belum lengkap:** `1` (`UF-07` — interval pembaruan `Serial COM13` `1,999 d` sudah terukur nyata, namun bukti grafik & polling `1 d` pada tampilan Dasbor Web belum diambil)
 * **Total (tanpa menghitung ganda):** **`8`**
-* **Perbedaan hasil fisik vs tampilan & temuan `UF-01–04` / `UF-05–08`:** Belum dapat disimpulkan dari data uji fisik karena seluruh skenario masih berstatus `Belum diuji`. Namun dari audit kode ditemukan potensi perbedaan bila kelompok mengharapkan ambang `40%` dan target interval `2 detik`, sedangkan kode terbaru memakai default `CABAI` (`30%`/`45%`) dan polling dasbor `1 detik`.
+* **Catatan sementara hasil capture `COM13`:** Pada pembacaan diam (`02:19:24–02:19:38`), `DHT11`, `LDR`, dan `HC-SR04` merespons stabil (`28,5 °C`, `75,0 %`, `56–57 %`, `51 %`), sedangkan sensor tanah pada `GPIO 34` membaca `Raw ADC 3147–3152` yang menghasilkan **`0%`** karena masih di atas `SOIL_ADC_DRY = 2900` (belum dikalibrasi basah/kering di media nyata).
 
-#### Kolom Kosong Perhitungan Interval Pembaruan `UF-07` (10 Detik)
-| Pembacaan Ke- | Waktu Pembaruan (`HH:MM:SS`) | Selisih dari Waktu Sebelumnya ($\Delta t$, detik) | Nilai Suhu / Tanah / Cahaya pada Grafik |
+#### Data Terukur Interval Pembaruan `UF-07` (10 Detik via Serial `COM13` — `17 Des 2026`)
+> *Catatan keterbukaan:* Pengukuran ini diambil dari stempel waktu komputer saat menerima baris `[SENSOR]` dari port serial `COM13` (`2 detik` per paket), **bukan** dari tangkapan grafik browser (`1 detik`).
+
+| Pembacaan Ke- | Waktu Pembaruan (`HH:MM:SS`) | Selisih dari Waktu Sebelumnya ($\Delta t$, detik) | Nilai Suhu / RH / Cahaya / Tanah (`Raw`) / Air pada Log Serial |
 | :-: | :---: | :---: | :--- |
-| 0 *(awal)* | `[--:--:--]` | — | `[Suhu / RH / Cahaya / Tanah]` |
-| 1 | `[--:--:--]` | `[t1 - t0]` | `[...]` |
-| 2 | `[--:--:--]` | `[t2 - t1]` | `[...]` |
-| 3 | `[--:--:--]` | `[t3 - t2]` | `[...]` |
-| 4 | `[--:--:--]` | `[t4 - t3]` | `[...]` |
-| 5 | `[--:--:--]` | `[t5 - t4]` | `[...]` |
-| **Rata-rata $\Delta t$** | — | **`[... detik]`** *(dibandingkan terhadap target laporan `2 detik` dan konfigurasi kode `1 detik`)* | — |
+| 0 *(awal)* | `02:19:24.466` | — | `28,5 °C` / `75,0 %` / `56 %` / `0 %` (`Raw 3147`) / `51 %` |
+| 1 | `02:19:26.460` | `1,994` | `28,5 °C` / `75,0 %` / `56 %` / `0 %` (`Raw 3147`) / `51 %` |
+| 2 | `02:19:28.461` | `2,001` | `28,5 °C` / `75,0 %` / `57 %` / `0 %` (`Raw 3148`) / `51 %` |
+| 3 | `02:19:30.461` | `2,000` | `28,5 °C` / `75,0 %` / `57 %` / `0 %` (`Raw 3147`) / `51 %` |
+| 4 | `02:19:32.460` | `1,999` | `28,5 °C` / `75,0 %` / `57 %` / `0 %` (`Raw 3148`) / `51 %` |
+| 5 | `02:19:34.460` | `2,000` | `28,5 °C` / `75,0 %` / `57 %` / `0 %` (`Raw 3152`) / `51 %` |
+| **Rata-rata $\Delta t$** | — | **`1,999 detik`** *(sesuai target laporan `2 detik`; sisi web `app.js` `1 detik` belum diambil)* | *Data lanjutan `02:19:36.461` & `02:19:38.460` juga stabil `2,000 d` (`28,5°C / 75,0% / 57% / 0% Raw 3152`)* |
 
 ---
 
 ## 6. Tabel 4.4–4.6 & Rekap Angka untuk Bab V
 
 ### 6.1 Tabel 4.4 — Variasi Lima Pembacaan Terpisah (Kondisi Ruangan & Posisi Sama)
-*Catatan:* Lima sampel internal ADC (`readAdcFastTrimmed`) adalah rata-rata dalam 1 kali baca, **tidak** menggantikan 5 pembacaan terpisah yang diminta Tabel 4.4.
+*Catatan:* Lima pembacaan di bawah ditangkap langsung sebagai 5 paket Serial `COM13` terpisah (`17 Desember 2026, 02:19:24–02:19:32 WIB`) pada kondisi alat diam di ruangan yang sama (juga tersedia 3 paket lanjutan s.d. `02:19:38`: `28,5 °C`, `75,0 % RH`, `57 %`, `0 %` dengan `Raw 3152`, `Air 51 %`).
 
 | No | Waktu (`HH:MM:SS`) | Suhu (`°C`) | Kelembapan Udara (`% RH`) | Cahaya (`%`) | Kelembapan Tanah (`%`) | Perubahan Kondisi Lingkungan Selama Ukur |
 | :-: | :---: | :-: | :-: | :-: | :-: | :--- |
-| 1 | `[--:--:--]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | *[Diam/tetap, lampu ruangan stabil]* |
-| 2 | `[--:--:--]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
-| 3 | `[--:--:--]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
-| 4 | `[--:--:--]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
-| 5 | `[--:--:--]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
-| **Min / Maks** | — | `[min / max]` | `[min / max]` | `[min / max]` | `[min / max]` | — |
-| **Rentang ($\text{Maks} - \text{Min}$)** | — | **`[ °C]`** | **`[ % poin]`** | **`[ % poin]`** | **`[ % poin]`** | **Status: Belum diuji** |
+| 1 | `02:19:24` | `28,5` | `75,0` | `56` | `0` *(Raw `3147`)* | Diam di meja ruangan (`Air: 51%`, `VPD: 0,97 kPa`, `MANUAL`, `SUKULEN`) |
+| 2 | `02:19:26` | `28,5` | `75,0` | `56` | `0` *(Raw `3147`)* | Kondisi ruangan stabil, tanpa sentuhan |
+| 3 | `02:19:28` | `28,5` | `75,0` | `57` | `0` *(Raw `3148`)* | Cahaya naik `1%`, suhu/RH tetap |
+| 4 | `02:19:30` | `28,5` | `75,0` | `57` | `0` *(Raw `3147`)* | Kondisi ruangan stabil |
+| 5 | `02:19:32` | `28,5` | `75,0` | `57` | `0` *(Raw `3148`)* | Kondisi ruangan stabil |
+| **Min / Maks** | — | `28,5 / 28,5` | `75,0 / 75,0` | `56 / 57` | `0 / 0` *(Raw `3147 / 3148`)* | — |
+| **Rentang ($\text{Maks} - \text{Min}$)** | — | **`0,0 °C`** | **`0,0 % poin`** | **`1 % poin`** | **`0 % poin`** *(Raw Δ `1`)* | **Terukur via Serial `COM13` (`17 Des 2026`); tangkapan layar UI web menyusul** |
 
 ### 6.2 Tabel 4.5 — Uji Latensi Lima Perintah (`Acuan Waktu Sama`)
 *Catatan:* Jangan memasukkan angka target `2 detik` sebagai hasil latensi. Hitung $\text{Latensi} = t_{\text{tampil}} - t_{\text{tekan}}$ memakai jam yang sama (misal perekaman layar HP/laptop + stopwatch atau log terminal/browser dengan milidetik).
@@ -247,15 +249,15 @@ Diverifikasi dari `smart_greenhouse_esp32.ino` baris `102–104`, `136`, `672–
 ### 6.4 Rekap Angka Siap Rujuk untuk Bab V (Tanpa Menulis Kesimpulan)
 | Parameter Bab V | Nilai Terukur | Sumber Rujukan |
 | :--- | :--- | :--- |
-| Rentang 5x bacaan Suhu (`Maks − Min`) | `[Belum diuji]` | Tabel 4.4 |
-| Rentang 5x bacaan Kelembapan Udara (`Maks − Min`) | `[Belum diuji]` | Tabel 4.4 |
-| Rentang 5x bacaan Cahaya (`Maks − Min`) | `[Belum diuji]` | Tabel 4.4 |
-| Rentang 5x bacaan Tanah (`Maks − Min`) | `[Belum diuji]` | Tabel 4.4 |
-| Interval pembaruan aktual rata-rata ($\Delta t$) | `[Belum diuji]` *(target laporan `2 d`, kode `app.js` `1 d`)* | UF-07 |
+| Rentang 5x bacaan Suhu (`Maks − Min`) | **`0,0 °C`** (`28,5 °C` tetap, Serial `COM13` `17 Des 2026`) | Tabel 4.4 |
+| Rentang 5x bacaan Kelembapan Udara (`Maks − Min`) | **`0,0 % poin`** (`75,0 % RH` tetap, Serial `COM13`) | Tabel 4.4 |
+| Rentang 5x bacaan Cahaya (`Maks − Min`) | **`1 % poin`** (`56 %` s.d. `57 %`, Serial `COM13`) | Tabel 4.4 |
+| Rentang 5x bacaan Tanah (`Maks − Min`) | **`0 % poin`** (`0 %` / `Raw 3147–3148`, di atas `SOIL_ADC_DRY 2900`) | Tabel 4.4 |
+| Interval pembaruan aktual rata-rata ($\Delta t$) | **`1,999 detik`** *(via Serial `COM13` `02:19:24–02:19:34`; grafik web `app.js` `1 d` belum diambil)* | UF-07 |
 | Rata-rata latensi perintah | `[Belum diuji]` | Tabel 4.5 |
-| Jumlah UF berhasil dari 8 skenario | `0 / 8` *(seluruh 8 skenario masih `Belum diuji`)* | Tabel 4.2 & 4.3 |
+| Jumlah UF berhasil dari 8 skenario | `0 / 8` *(7 `Belum diuji`, 1 `Bukti belum lengkap` [`UF-07`])* | Tabel 4.2 & 4.3 |
 | Jumlah respons pompa sesuai dari 3 pot | `0 / 3` *(masih `Belum diuji`)* | Tabel 4.6 |
-| Catatan ringkas variasi sensor & kendali `AUTO`/`MANUAL` | *Menunggu data nyata Tabel 4.4–4.6; kode sudah memakai filter trimmed-mean 5 sampel, median 3-slot, EMA `0.25`, dan ADC blanking `900 ms`.* | `smart_greenhouse_esp32.ino:656–756` |
+| Catatan ringkas variasi sensor & kendali `AUTO`/`MANUAL` | *Pada kondisi diam (`17 Des 2026 02:19 WIB`), `DHT11`, `LDR`, dan `HC-SR04` (`Air 51%`) stabil; `GPIO 34` membaca `Raw 3147–3152` (`0%` karena `> SOIL_ADC_DRY 2900`, perlu celup & kalibrasi basah/kering sebelum uji `Tabel 4.6`).* | `smart_greenhouse_esp32.ino:656–756` & log `COM13` |
 
 ---
 
@@ -271,6 +273,7 @@ Diverifikasi dari `smart_greenhouse_esp32.ino` baris `102–104`, `136`, `672–
    - **4.2:** Foto perangkat lengkap terpasang (papan PCB, sensor tertancap di pot, wadah air, pompa celup, dan selang) — **jangan pakai gambar ilustrasi 3D**.
    - **4.3 & 4.4:** Screenshot laptop kondisi normal dan screenshot **ponsel** kondisi kritis saat benar-benar tersambung ESP32.
    - **4.5 & 4.6:** Simpan respons JSON `GET /api/status` bersamaan dengan screenshot kartu sensor, lalu screenshot sebelum/sesudah perubahan ambang di dasbor.
-6. **Eksekusi Pengujian Fisik Meja (`UF-01`–`UF-08` & `Tabel 4.4`–`4.6`):**
-   - Nyalakan ESP32 + pastikan wadah air berisi cukup sebelum menguji pompa (jangan pernah menyalakan pompa kering atau tanpa pengawasan).
-   - Catat waktu & nilai nyata untuk `UF-01`–`UF-08` (khusus `UF-07`, catat 6 stempel waktu berurutan selama 10 detik), lalu isi **Tabel 4.4** (5 pembacaan diam), **Tabel 4.5** (5 latensi perintah), dan **Tabel 4.6** (uji 3 pot kering, lembap, basah bergantian dengan 1 sensor kapasitif pada kedalaman sama).
+6. **Eksekusi Pengujian Fisik Meja Lanjutan (`UF-01`–`UF-08` & `Tabel 4.5`–`4.6`):**
+   - Nyalakan **Hotspot HP `SSID "ESP32"` (sandi `"88888888"`)** agar ESP32 tersambung ke Cloud Vercel *(atau hubungkan HP/laptop ke Wi-Fi AP `SmartGreenhouse-ESP32` → `http://192.168.4.1/`)* sehingga data web & `/api/status` juga bisa ditangkap langsung.
+   - Pastikan wadah air cukup (`>= 15%`, saat ini terbaca `51%`) dan **kalibrasi probe tanah dulu** (`Set Kering` / `Set Basah` di dasbor) karena `Raw` saat ini `3147–3152` (`0%` pada batas `2900`).
+   - Setelah itu jalankan uji kontrol & threshold (`UF-01`–`UF-06`, `UF-08`), isi **Tabel 4.5** (5 latensi perintah), dan **Tabel 4.6** (uji 3 pot kering, lembap, basah bergantian dengan 1 sensor kapasitif pada kedalaman sama). *(Catatan: jadwal siram di firmware aktif sekarang adalah **1 detik ON / 10 detik jeda resap**).*

@@ -1321,7 +1321,7 @@
       ? "Proteksi aktif: air wadah < 15%, pompa dipaksa OFF untuk mencegah kerusakan."
       : irr.fault
       ? `ANOMALI CLOSED-LOOP: ${irr.faultReason}. Cek selang/probe lalu klik Reset Anomali.`
-      : "Aktif bertahap (5d siram / 5d jeda resap) + verifikasi kenaikan tanah otomatis.";
+      : "Aktif bertahap (1d siram / 10d jeda resap) + verifikasi kenaikan tanah otomatis.";
 
     if (el.irrStatusRow) {
       el.irrStatusRow.classList.toggle("fault", isLive && irr.fault);
