@@ -41,6 +41,8 @@ function defaultState() {
       roofOpen: false,
       roofAuto: true,
       roofDeg: 60,
+      roofClosedDeg: 60,
+      roofOpenDeg: 0,
     },
     thresholds: {
       maxTemp: 31.0,

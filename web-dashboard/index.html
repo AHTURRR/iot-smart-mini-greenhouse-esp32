@@ -14,7 +14,7 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=8" />
+  <link rel="stylesheet" href="style.css?v=9" />
 </head>
 <body>
   <div class="app-shell">
@@ -370,10 +370,10 @@ GET /api/status ...</pre>
                 <span class="act-name">Atap Servo SG90 &amp; Suhu Tinggi</span>
                 <span class="pin-code">Servo 23 / LED4 27 / Btn4</span>
               </div>
-              <div class="act-desc">Otomatis buka ke 0&deg; (arah berlawanan dari posisi tutup 60&deg;, selaras LED4 Biru), atau geser manual 60&deg;&ndash;0&deg;.</div>
+              <div class="act-desc">Geser bebas 0&ndash;180&deg; untuk atur sudut servo, lalu simpan titik Tutup &amp; Buka permanen di NVS.</div>
               <div class="servo-slider-row">
                 <label for="inpRoofDeg" class="mono">Sudut Atap:</label>
-                <input id="inpRoofDeg" class="servo-range" type="range" min="0" max="60" step="5" value="0" disabled />
+                <input id="inpRoofDeg" class="servo-range" type="range" min="0" max="180" step="1" value="60" disabled />
                 <span id="roofDegVal" class="mono servo-deg">60&deg;</span>
               </div>
             </div>
@@ -469,6 +469,19 @@ GET /api/status ...</pre>
               <button id="btnCalibTankReset" class="btn ghost btn-sm" type="button" disabled>Reset Default</button>
             </div>
           </div>
+
+          <!-- KALIBRASI ZERO-CODE SERVO ATAP (NVS 0-180 DEG) -->
+          <div class="calib-box">
+            <div class="calib-head">
+              <h3>Kalibrasi Servo Atap Zero-Code (NVS)</h3>
+              <span id="calibRoofReadout" class="pin-code">Sudut: -- | Tutup: -- | Buka: --</span>
+            </div>
+            <div class="calib-actions">
+              <button id="btnCalibRoofClosed" class="btn ghost btn-sm" type="button" disabled>Set Tutup</button>
+              <button id="btnCalibRoofOpen" class="btn ghost btn-sm" type="button" disabled>Set Buka</button>
+              <button id="btnCalibRoofReset" class="btn ghost btn-sm" type="button" disabled>Reset Default</button>
+            </div>
+          </div>
         </div>
       </section>
     </main>
@@ -480,6 +493,6 @@ GET /api/status ...</pre>
     </footer>
   </div>
 
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

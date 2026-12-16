@@ -234,13 +234,13 @@ Ambang batas dan hasil kalibrasi disimpan permanen di Flash NVS (`Preferences` n
 ### FR-02C Analitik & Kalibrasi *Zero-Code* NVS
 - **Plant Health Score (`0–100`, Grade `A–D`) & Saran:** Dihitung real-time dari kesesuaian 5 sensor serta status fault/anomali.
 - **Statistik Pemakaian Air:** Menghitung `wateringCount`, `pumpSecTotal`, estimasi volume (`~18 mL/detik`), dan sisa siklus siram (`estCyclesLeft`).
-- **Kalibrasi *Zero-Code* dari Web:** Tombol `Set Kering (0%)`, `Set Basah (100%)`, `Reset Default` untuk tanah (`calibSoil`), serta `Set Penuh (100%)`, `Set Kosong (0%)`, `Reset Default` untuk wadah air (`calibTank`), tersimpan permanen di NVS.
+- **Kalibrasi *Zero-Code* dari Web (NVS):** Tombol `Set Kering (0%)`, `Set Basah (100%)`, `Reset Default` untuk tanah (`calibSoil`), `Set Penuh (100%)`, `Set Kosong (0%)`, `Reset Default` untuk wadah air (`calibTank`), serta **`Set Tutup`, `Set Buka`, `Reset Default` untuk Servo Atap (`calibRoof`, rentang bebas `0°–180°`)**, semuanya tersimpan permanen di NVS.
 
-### FR-03 & FR-03A Kendali Manual & Servo Atap Responsif (`60°–0°`)
+### FR-03 & FR-03A Kendali Manual & Servo Atap Kalibrasi Bebas (`0°–180°`)
 - Mode `MANUAL` diaktifkan lewat dashboard (klik mode `MANUAL` atau langsung mengoperasikan salah satu aktuator/slider) maupun via `Button1–4` fisik.
 - **Kendali Servo SG90 (`GPIO 23`) Hybrid via Hardware LEDC PWM (`50 Hz`, `14-bit`):**
-  - Mode **Otomatis (`AUTO`) & Tombol Default (`BUKA/TUTUP`, `Button4`):** Servo bergerak **naik/turun secara perlahan** (`ROOF_STEP_DEG = 1°` setiap `ROOF_STEP_INTERVAL_MS = 20 ms`, selesai penuh `60° ↔ 0°` dalam **`~1,2 detik`**) sehingga atap terbuka/tertutup lembut tanpa membanting engsel kardus.
-  - Mode **Slider Manual (`Sudut Atap` `60°–0°` via `roofDeg`):** Servo bergerak **instan (*real-time*)** langsung menuju derajat yang digeser di dashboard (`throttle 60 ms`), lalu sinyal PWM ditahan `ROOF_HOLD_MS = 450 ms` dan `ledcDetach` agar servo tenang tanpa dengung.
+  - Mode **Otomatis (`AUTO`) & Tombol Default (`BUKA/TUTUP`, `Button4`):** Servo bergerak **naik/turun secara perlahan** (`ROOF_STEP_DEG = 1°` setiap `ROOF_STEP_INTERVAL_MS = 20 ms`) antara titik kalibrasi NVS `roofClosedDeg` ↔ `roofOpenDeg` (default awal `60° ↔ 0°`, mendukung arah naik maupun turun secara otomatis).
+  - Mode **Slider Manual (`Sudut Atap` `0°–180°` via `roofDeg`):** Servo bergerak **instan (*real-time*)** langsung menuju sudut mana pun di rentang `0°–180°` (`throttle 60 ms`) agar mudah menyetel titik tutup dan buka fisik lalu menyimpannya lewat `Set Tutup` / `Set Buka`, kemudian PWM ditahan `ROOF_HOLD_MS = 450 ms` dan `ledcDetach`.
   - Memilih mode `AUTO` kembali (`Button1` atau tombol `AUTO` di Web) mengaktifkan ulang `roofAutoMode = true`.
 
 ### FR-04 Status Kondisi Sistem
@@ -308,8 +308,8 @@ Berdasarkan temuan langsung pada board ESP32 DevKitC V4 (`Core 4.0.0`):
 | GET | `/`, `/index.html` | Dashboard Web GZIP PROGMEM | — |
 | GET | `/api/status` | Status penuh (sensor, aktuator, agronomi, ML, irigasi, analitik, edge) | — |
 | GET | `/api/debug` | Ringkasan teks diagnostik (ADC, VPD, alasan pompa, pin, heap) | — |
-| POST/GET | `/api/control` | Ubah mode atau aktuator | `mode`, `pump`, `fan`, `growLight`, `buzzer`, `roofOpen`, `roofMode`, `roofDeg` (`0–60`), `resetFault` |
-| POST/GET | `/api/threshold` | Ubah ambang, profil, atau kalibrasi NVS | `profile`, `maxTemp`, `minSoil`, `stopSoil`, `minLight`, `maxLightHours`, `calibSoil`, `calibTank` |
+| POST/GET | `/api/control` | Ubah mode atau aktuator | `mode`, `pump`, `fan`, `growLight`, `buzzer`, `roofOpen`, `roofMode`, `roofDeg` (`0–180`), `resetFault` |
+| POST/GET | `/api/threshold` | Ubah ambang, profil, atau kalibrasi NVS | `profile`, `maxTemp`, `minSoil`, `stopSoil`, `minLight`, `maxLightHours`, `calibSoil`, `calibTank`, `calibRoof` |
 | POST | `/api/ingest` *(Cloud)* | Terima telemetri dari ESP32 & kirim `pendingControl`/`pendingThreshold` | JSON state + header opsional `X-Device-Key` |
 
 > Catatan kompatibilitas: kunci JSON `fan` dipertahankan bersama `roofOpen`, `roofAuto`, dan `roofDeg` agar tombol kontrol suhu (`LED4` Biru `GPIO 27`) dan Servo Atap (`GPIO 23`) tetap sinkron di API lokal maupun Cloud Vercel.
@@ -334,7 +334,7 @@ Berdasarkan temuan langsung pada board ESP32 DevKitC V4 (`Core 4.0.0`):
   "tankValid": true,
   "soilPin": 34,
   "sensors": { "temperature": 29.4, "humidity": 64.0, "light": 72, "soil": 32, "tankLevel": 85, "lowTankAlert": false, "rawLdr": 2949, "rawSoil": 2791, "rawTankMm": 24 },
-  "actuators": { "pump": true, "fan": false, "growLight": false, "buzzer": false, "roofOpen": false, "roofAuto": true, "roofDeg": 60 },
+  "actuators": { "pump": true, "fan": false, "growLight": false, "buzzer": false, "roofOpen": false, "roofAuto": true, "roofDeg": 60, "roofClosedDeg": 60, "roofOpenDeg": 0 },
   "thresholds": { "maxTemp": 31.0, "minSoil": 30, "stopSoil": 45, "minLight": 35, "maxLightHours": 12.0 },
   "agronomy": { "profile": "CABAI", "vpd": 1.48, "vpdZone": "IDEAL", "vpdOffset": 0, "effectiveMinSoil": 30, "effectiveStopSoil": 45, "lightHours": 0.12, "maxLightHours": 12.0, "lightRestActive": false },
   "ml": { "samples": 20, "slopePerMin": -0.45, "timeToDryMin": 0.0, "trend": "SUDAH_KERING", "zScore": -0.21, "anomaly": false, "anomalyReason": "NORMAL" },

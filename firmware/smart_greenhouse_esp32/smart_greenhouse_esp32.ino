@@ -84,7 +84,7 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 //   - Kabel VCC  -> pin 5V (atau 3V3 jika modul resistif LM393 tanpa regulator 3.3V)
 //   - Kabel AOUT -> pin 34 (GPIO 34 / ADC1_CH6 - aman dipakai saat Wi-Fi aktif)
 //   - Kabel GND  -> pin GND
-//   - Kabel Servo SG90 terpisah di soket Servo (GPIO 23), ENABLE_SERVO = true (atap tutup 60 -> buka 0 deg)
+//   - Kabel Servo SG90 terpisah di soket Servo (GPIO 23), ENABLE_SERVO = true (kalibrasi NVS 0-180 deg)
 // Mode B (Darurat - Potensiometer Onboard): ubah PIN_POT_SOIL ke 35, POT_INVERTED false,
 //   SOIL_ADC_DRY = 0, SOIL_ADC_WET = 4095
 #define PIN_POT_SOIL      34
@@ -124,11 +124,11 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define LED_ACTIVE_LOW          false // Ubah ke true jika LED onboard menyala pada logika LOW
 #define BUTTON_ACTIVE_LOW       true  // Ubah ke false jika tombol aktif ke 3.3V (bukan GND)
 #define LDR_INVERTED            false // Ubah ke true jika nilai LDR terbalik saat ditutup tangan
-#define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (tutup 60 -> buka 0 deg)
-#define ROOF_CLOSED_DEG         60    // Sudut atap tertutup penuh (titik awal 60 deg)
-#define ROOF_OPEN_DEG           0     // Sudut atap terbuka penuh arah berlawanan (0 deg)
+#define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (0-180 deg)
+#define ROOF_CLOSED_DEG         60    // Default awal sudut tutup sebelum dikalibrasi di NVS
+#define ROOF_OPEN_DEG           0     // Default awal sudut buka sebelum dikalibrasi di NVS
 #define ROOF_STEP_DEG           1     // Gerak perlahan default 1 derajat per langkah (AUTO & tombol)
-#define ROOF_STEP_INTERVAL_MS   20UL  // Jeda 20 ms per 1 deg (~1.2 detik untuk 60 <-> 0 deg)
+#define ROOF_STEP_INTERVAL_MS   20UL  // Jeda 20 ms per 1 deg (~1.2-1.8 detik)
 #define ROOF_HOLD_MS            450UL // Tahan sinyal LEDC 50 Hz 450 ms setelah sampai target, lalu detach
 
 // Deadband (Hysteresis) & Closed-Loop Pulse-Soak Irrigation (Anti-Chattering)
@@ -277,6 +277,8 @@ bool growLightState = false; // LED2 Kuning (2)
 bool buzzerState    = false; // Buzzer (13) + LED1 Merah (4)
 bool roofAutoMode   = true;
 bool roofOpen       = false;
+int roofClosedDeg   = ROOF_CLOSED_DEG;
+int roofOpenDeg     = ROOF_OPEN_DEG;
 int roofCurrentDeg  = ROOF_CLOSED_DEG;
 int roofTargetDeg   = ROOF_CLOSED_DEG;
 bool roofSmoothMove = true;
@@ -602,14 +604,12 @@ void serviceRoofServo() {
 
 void moveRoofServo(int targetDeg, bool smooth = true) {
   if (!ENABLE_SERVO) return;
-  int minDeg = min(ROOF_CLOSED_DEG, ROOF_OPEN_DEG);
-  int maxDeg = max(ROOF_CLOSED_DEG, ROOF_OPEN_DEG);
-  targetDeg = constrain(targetDeg, minDeg, maxDeg);
+  targetDeg = constrain(targetDeg, 0, 180); // Bebas 0-180 deg agar mudah kalibrasi sudut Tutup & Buka
   if (targetDeg != roofTargetDeg) {
     roofSmoothMove = smooth;
     roofTargetDeg = targetDeg;
   }
-  roofOpen = (roofTargetDeg != ROOF_CLOSED_DEG);
+  roofOpen = (roofTargetDeg != roofClosedDeg);
   if (!smooth || lastServicedRoofDeg < 0) {
     serviceRoofServo(); // Slider manual / boot awal langsung eksekusi detik itu juga
   }
@@ -823,6 +823,10 @@ void loadThresholdsFromNvs() {
   int calVer        = prefs.getInt("soilCalVer", 1);
   tankFullMm        = prefs.getInt("tankFull", TANK_DIST_FULL_MM);
   tankEmptyMm       = prefs.getInt("tankEmpty", TANK_DIST_EMPTY_MM);
+  roofClosedDeg     = constrain(prefs.getInt("roofClose", ROOF_CLOSED_DEG), 0, 180);
+  roofOpenDeg       = constrain(prefs.getInt("roofOpen", ROOF_OPEN_DEG), 0, 180);
+  roofCurrentDeg    = roofClosedDeg;
+  roofTargetDeg     = roofClosedDeg;
   if (calVer < SOIL_CAL_VERSION || abs(soilAdcDry - soilAdcWet) < 50) {
     soilAdcDry = SOIL_ADC_DRY;
     soilAdcWet = SOIL_ADC_WET;
@@ -875,6 +879,12 @@ void saveThresholdsToNvs() {
   if (prefs.getInt("tankEmpty", -1) != tankEmptyMm) {
     prefs.putInt("tankEmpty", tankEmptyMm);
   }
+  if (prefs.getInt("roofClose", -1) != roofClosedDeg) {
+    prefs.putInt("roofClose", roofClosedDeg);
+  }
+  if (prefs.getInt("roofOpen", -1) != roofOpenDeg) {
+    prefs.putInt("roofOpen", roofOpenDeg);
+  }
   prefs.end();
 }
 
@@ -905,6 +915,23 @@ void applySoilCalibrationAction(const char* action) {
   } else if (strcasecmp(action, "reset") == 0) {
     soilAdcDry = SOIL_ADC_DRY;
     soilAdcWet = SOIL_ADC_WET;
+  }
+}
+
+void applyRoofCalibrationAction(const char* action) {
+  if (strcasecmp(action, "closed") == 0) {
+    roofClosedDeg = constrain(roofTargetDeg, 0, 180);
+    roofOpen = (roofTargetDeg != roofClosedDeg);
+    fanState = roofOpen;
+  } else if (strcasecmp(action, "open") == 0) {
+    roofOpenDeg = constrain(roofTargetDeg, 0, 180);
+    roofOpen = (roofTargetDeg != roofClosedDeg);
+    fanState = roofOpen;
+  } else if (strcasecmp(action, "reset") == 0) {
+    roofClosedDeg = ROOF_CLOSED_DEG;
+    roofOpenDeg   = ROOF_OPEN_DEG;
+    roofOpen = (roofTargetDeg != roofClosedDeg);
+    fanState = roofOpen;
   }
 }
 
@@ -1180,9 +1207,9 @@ void evaluateSystemLogic() {
     highTempLatched = false;
   }
 
-  // Atap Servo SG90 (GPIO 23) buka 0 deg (arah balik dari 60 deg) saat suhu > maxTemp (selaras LED4 Biru)
+  // Atap Servo SG90 (GPIO 23) buka sesuai sudut kalibrasi NVS saat suhu > maxTemp (selaras LED4 Biru)
   if (isAutoMode && roofAutoMode) {
-    moveRoofServo(highTempLatched ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+    moveRoofServo(highTempLatched ? roofOpenDeg : roofClosedDeg);
   }
 
   if (!tankValid) {
@@ -1380,7 +1407,7 @@ void handlePhysicalButtons(unsigned long now) {
     isAutoMode = false;
     roofAutoMode = false;
     fanState = !fanState;
-    moveRoofServo(fanState ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+    moveRoofServo(fanState ? roofOpenDeg : roofClosedDeg);
     Serial.printf("[BTN4-12] Servo Atap & LED4 manual -> %s (%d deg)\n",
                   fanState ? "BUKA" : "TUTUP", roofTargetDeg);
     changed = true;
@@ -1511,7 +1538,7 @@ void sendStatusJson() {
       "\"pump\":%s,"
       "\"fan\":%s,"
       "\"growLight\":%s,"
-      "\"buzzer\":%s,\"roofOpen\":%s,\"roofAuto\":%s,\"roofDeg\":%d"
+      "\"buzzer\":%s,\"roofOpen\":%s,\"roofAuto\":%s,\"roofDeg\":%d,\"roofClosedDeg\":%d,\"roofOpenDeg\":%d"
     "},"
     "\"thresholds\":{"
       "\"maxTemp\":%.1f,"
@@ -1598,6 +1625,8 @@ void sendStatusJson() {
     roofOpen ? "true" : "false",
     roofAutoMode ? "true" : "false",
     roofTargetDeg,
+    roofClosedDeg,
+    roofOpenDeg,
     threshMaxTemp,
     threshMinSoil,
     threshStopSoil,
@@ -1726,7 +1755,7 @@ void syncToCloudIfEnabled() {
     "\"ackControlSeq\":%lu,\"ackThresholdSeq\":%lu,"
     "\"sensors\":{\"temperature\":%s,\"humidity\":%s,\"light\":%d,\"soil\":%d,"
       "\"tankLevel\":%s,\"lowTankAlert\":%s,\"rawLdr\":%d,\"rawSoil\":%d,\"rawTankMm\":%d},"
-    "\"actuators\":{\"pump\":%s,\"fan\":%s,\"growLight\":%s,\"buzzer\":%s,\"roofOpen\":%s,\"roofAuto\":%s,\"roofDeg\":%d},"
+    "\"actuators\":{\"pump\":%s,\"fan\":%s,\"growLight\":%s,\"buzzer\":%s,\"roofOpen\":%s,\"roofAuto\":%s,\"roofDeg\":%d,\"roofClosedDeg\":%d,\"roofOpenDeg\":%d},"
     "\"thresholds\":{\"maxTemp\":%.1f,\"minSoil\":%d,\"stopSoil\":%d,\"minLight\":%d,\"maxLightHours\":%.1f},"
     "\"agronomy\":{\"profile\":\"%s\",\"vpd\":%s,\"vpdZone\":\"%s\",\"vpdOffset\":%d,"
       "\"effectiveMinSoil\":%d,\"effectiveStopSoil\":%d,\"lightHours\":%.2f,\"maxLightHours\":%.1f,\"lightRestActive\":%s},"
@@ -1748,6 +1777,7 @@ void syncToCloudIfEnabled() {
     pumpState ? "true" : "false", fanState ? "true" : "false",
     growLightState ? "true" : "false", buzzerState ? "true" : "false",
     roofOpen ? "true" : "false", roofAutoMode ? "true" : "false", roofTargetDeg,
+    roofClosedDeg, roofOpenDeg,
     threshMaxTemp, threshMinSoil, threshStopSoil, threshMinLight, threshMaxLightHrs,
     plantProfile, vpdStr, vpdZone, vpdOffsetPct,
     effectiveMinSoil, effectiveStopSoil, lightHours, threshMaxLightHrs,
@@ -1803,7 +1833,7 @@ void syncToCloudIfEnabled() {
           isAutoMode = false;
           roofAutoMode = false;
           fanState = parseBoolStr(val);
-          moveRoofServo(fanState ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+          moveRoofServo(fanState ? roofOpenDeg : roofClosedDeg);
         }
         if (extractJsonObjectField(sub, "growLight", val)) { isAutoMode = false; growLightState = parseBoolStr(val); }
         if (extractJsonObjectField(sub, "buzzer", val)) { isAutoMode = false; buzzerState = parseBoolStr(val); }
@@ -1813,7 +1843,7 @@ void syncToCloudIfEnabled() {
           roofAutoMode = false;
           bool openRoof = parseBoolStr(val);
           fanState = openRoof;
-          moveRoofServo(openRoof ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+          moveRoofServo(openRoof ? roofOpenDeg : roofClosedDeg);
         }
         if (extractJsonObjectField(sub, "roofDeg", val)) {
           isAutoMode = false;
@@ -1835,6 +1865,9 @@ void syncToCloudIfEnabled() {
         }
         if (extractJsonObjectField(sub, "calibTank", val)) {
           applyTankCalibrationAction(val.c_str());
+        }
+        if (extractJsonObjectField(sub, "calibRoof", val)) {
+          applyRoofCalibrationAction(val.c_str());
         }
         bool hasPreset = false;
         if (extractJsonObjectField(sub, "profile", val)) {
@@ -1987,7 +2020,7 @@ void handleApiControl() {
     isAutoMode = false;
     roofAutoMode = false;
     fanState = parseBoolStr(val);
-    moveRoofServo(fanState ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+    moveRoofServo(fanState ? roofOpenDeg : roofClosedDeg);
   }
   if (extractParamValue("growLight", val)) {
     isAutoMode = false;
@@ -2003,7 +2036,7 @@ void handleApiControl() {
     roofAutoMode = false;
     bool openRoof = parseBoolStr(val);
     fanState = openRoof;
-    moveRoofServo(openRoof ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
+    moveRoofServo(openRoof ? roofOpenDeg : roofClosedDeg);
   }
   if (extractParamValue("roofDeg", val)) {
     isAutoMode = false;
@@ -2028,6 +2061,10 @@ void handleApiThreshold() {
   }
   if (extractParamValue("calibTank", val)) {
     applyTankCalibrationAction(val.c_str());
+    didCalib = true;
+  }
+  if (extractParamValue("calibRoof", val)) {
+    applyRoofCalibrationAction(val.c_str());
     didCalib = true;
   }
 

@@ -46,10 +46,12 @@ module.exports = async function handler(req, res) {
       state.actuators[key] = val;
       cmd[key] = val;
       if (key === "fan" || key === "roofOpen") {
+        const closedDeg = state.actuators.roofClosedDeg ?? 60;
+        const openDeg = state.actuators.roofOpenDeg ?? 0;
         state.actuators.roofAuto = false;
         state.actuators.fan = val;
         state.actuators.roofOpen = val;
-        state.actuators.roofDeg = val ? 0 : 60;
+        state.actuators.roofDeg = val ? openDeg : closedDeg;
       }
     }
   }
@@ -58,13 +60,14 @@ module.exports = async function handler(req, res) {
   if (roofDegRaw !== null) {
     const parsedDeg = Number.parseInt(roofDegRaw, 10);
     if (Number.isFinite(parsedDeg)) {
-      const deg = Math.max(0, Math.min(60, parsedDeg));
+      const deg = Math.max(0, Math.min(180, parsedDeg));
+      const closedDeg = state.actuators.roofClosedDeg ?? 60;
       state.mode = "MANUAL";
       cmd.mode = "MANUAL";
       state.actuators.roofAuto = false;
       state.actuators.roofDeg = deg;
-      state.actuators.roofOpen = deg !== 60;
-      state.actuators.fan = deg !== 60;
+      state.actuators.roofOpen = deg !== closedDeg;
+      state.actuators.fan = deg !== closedDeg;
       cmd.roofDeg = deg;
     }
   }

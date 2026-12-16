@@ -62,6 +62,8 @@
       roofOpen: false,
       roofAuto: true,
       roofDeg: 60,
+      roofClosedDeg: 60,
+      roofOpenDeg: 0,
     },
     thresholds: {
       minSoil: 30,
@@ -215,6 +217,11 @@
     btnCalibTankEmpty: document.getElementById("btnCalibTankEmpty"),
     btnCalibTankReset: document.getElementById("btnCalibTankReset"),
 
+    calibRoofReadout: document.getElementById("calibRoofReadout"),
+    btnCalibRoofClosed: document.getElementById("btnCalibRoofClosed"),
+    btnCalibRoofOpen: document.getElementById("btnCalibRoofOpen"),
+    btnCalibRoofReset: document.getElementById("btnCalibRoofReset"),
+
     oledStatusTag: document.getElementById("oledStatusTag"),
     oledScreenPreview: document.getElementById("oledScreenPreview"),
     eventLogList: document.getElementById("eventLogList"),
@@ -362,8 +369,11 @@
       );
       state.actuators.roofAuto =
         data.actuators.roofAuto !== undefined ? Boolean(data.actuators.roofAuto) : state.mode === "AUTO";
+      state.actuators.roofClosedDeg = parseOptionalNumber(data.actuators.roofClosedDeg) ?? 60;
+      state.actuators.roofOpenDeg = parseOptionalNumber(data.actuators.roofOpenDeg) ?? 0;
       state.actuators.roofDeg =
-        parseOptionalNumber(data.actuators.roofDeg) ?? (state.actuators.roofOpen ? 0 : 60);
+        parseOptionalNumber(data.actuators.roofDeg) ??
+        (state.actuators.roofOpen ? state.actuators.roofOpenDeg : state.actuators.roofClosedDeg);
     }
 
     if (data.thresholds && !isEditingThreshold) {
@@ -775,7 +785,7 @@
     const activeList = [];
     if (state.actuators.pump) activeList.push("Pompa ON");
     if (state.actuators.growLight) activeList.push("GrowLight ON");
-    if (state.actuators.fan || state.actuators.roofDeg !== 60) {
+    if (state.actuators.fan || state.actuators.roofDeg !== state.actuators.roofClosedDeg) {
       activeList.push(`Atap ${state.actuators.roofDeg}°`);
     }
     if (state.actuators.buzzer) activeList.push("Alarm ON");
@@ -988,7 +998,9 @@
     const irr = state.irrigation;
     const pmp = irr.fault ? "FLT" : irr.phase === "PULSING" ? "PLS" : irr.phase === "SOAKING" ? "RSP" : state.actuators.pump ? "ON " : "OFF";
     const grw = state.actuators.growLight ? "ON " : "OFF";
-    const roofDeg = Math.round(state.actuators.roofDeg ?? (state.actuators.fan ? 0 : 60));
+    const roofDeg = Math.round(
+      state.actuators.roofDeg ?? (state.actuators.fan ? state.actuators.roofOpenDeg : state.actuators.roofClosedDeg)
+    );
 
     el.oledScreenPreview.textContent = [
       `GH V2 [${(state.agronomy.profile || "CABAI").slice(0, 7)}]`,
@@ -1259,6 +1271,18 @@
     if (el.btnCalibTankEmpty) el.btnCalibTankEmpty.disabled = !isLive || !showTank;
     if (el.btnCalibTankReset) el.btnCalibTankReset.disabled = !isLive;
 
+    if (el.calibRoofReadout) {
+      const rCur = Math.round(state.actuators.roofDeg ?? state.actuators.roofClosedDeg);
+      const rCls = Math.round(state.actuators.roofClosedDeg ?? 60);
+      const rOpn = Math.round(state.actuators.roofOpenDeg ?? 0);
+      el.calibRoofReadout.textContent = isLive
+        ? `Sudut: ${rCur}° | Tutup: ${rCls}° | Buka: ${rOpn}°`
+        : "Sudut: -- | Tutup: -- | Buka: --";
+    }
+    if (el.btnCalibRoofClosed) el.btnCalibRoofClosed.disabled = !isLive;
+    if (el.btnCalibRoofOpen) el.btnCalibRoofOpen.disabled = !isLive;
+    if (el.btnCalibRoofReset) el.btnCalibRoofReset.disabled = !isLive;
+
     if (state.soilPin === 34) {
       el.soilSourceTag.textContent = "PROBE / GPIO 34";
     } else if (state.soilPin === 35) {
@@ -1338,18 +1362,23 @@
       el.btnActPump.querySelector(".act-state").textContent = "RESAP";
     }
     updateActuatorButton(el.btnActGrow, state.actuators.growLight, isLive);
-    const roofOpenNow = Boolean(state.actuators.fan || state.actuators.roofOpen || state.actuators.roofDeg !== 60);
+    const roofOpenNow = Boolean(
+      state.actuators.fan ||
+        state.actuators.roofOpen ||
+        state.actuators.roofDeg !== state.actuators.roofClosedDeg
+    );
     updateActuatorButton(el.btnActFan, roofOpenNow, isLive);
     if (isLive) {
       el.btnActFan.querySelector(".act-state").textContent = roofOpenNow ? "BUKA" : "TUTUP";
     }
     if (el.inpRoofDeg && el.roofDegVal) {
       el.inpRoofDeg.disabled = !isLive;
+      const fallbackDeg = roofOpenNow ? state.actuators.roofOpenDeg : state.actuators.roofClosedDeg;
       const deg = isLive
-        ? Math.max(0, Math.min(60, Math.round(state.actuators.roofDeg ?? (roofOpenNow ? 0 : 60))))
-        : 60;
+        ? Math.max(0, Math.min(180, Math.round(state.actuators.roofDeg ?? fallbackDeg)))
+        : Math.round(state.actuators.roofClosedDeg ?? 60);
       if (!isEditingRoofDeg) {
-        el.inpRoofDeg.value = String(60 - deg);
+        el.inpRoofDeg.value = String(deg);
         el.roofDegVal.textContent = isLive ? `${deg}°` : "--";
       }
     }
@@ -1468,9 +1497,8 @@
     let lastRoofSentDeg = -1;
 
     const sliderToServoDeg = () => {
-      const travel = parseInt(el.inpRoofDeg.value, 10);
-      const safeTravel = Math.max(0, Math.min(60, Number.isNaN(travel) ? 0 : travel));
-      return 60 - safeTravel;
+      const raw = parseInt(el.inpRoofDeg.value, 10);
+      return Math.max(0, Math.min(180, Number.isNaN(raw) ? 60 : raw));
     };
 
     const sendRoofDegNow = (force = false) => {
@@ -1480,8 +1508,8 @@
       lastRoofSentDeg = deg;
       lastRoofSentAt = Date.now();
       state.actuators.roofDeg = deg;
-      state.actuators.roofOpen = deg !== 60;
-      state.actuators.fan = deg !== 60;
+      state.actuators.roofOpen = deg !== state.actuators.roofClosedDeg;
+      state.actuators.fan = deg !== state.actuators.roofClosedDeg;
       sendEspControl({ mode: "MANUAL", roofDeg: String(deg) });
     };
 
@@ -1587,6 +1615,25 @@
     el.btnCalibTankReset.addEventListener("click", () => {
       if (!state.connected) return;
       sendEspThresholds({ calibTank: "reset" });
+    });
+  }
+
+  if (el.btnCalibRoofClosed) {
+    el.btnCalibRoofClosed.addEventListener("click", () => {
+      if (!state.connected) return;
+      sendEspThresholds({ calibRoof: "closed" });
+    });
+  }
+  if (el.btnCalibRoofOpen) {
+    el.btnCalibRoofOpen.addEventListener("click", () => {
+      if (!state.connected) return;
+      sendEspThresholds({ calibRoof: "open" });
+    });
+  }
+  if (el.btnCalibRoofReset) {
+    el.btnCalibRoofReset.addEventListener("click", () => {
+      if (!state.connected) return;
+      sendEspThresholds({ calibRoof: "reset" });
     });
   }
 

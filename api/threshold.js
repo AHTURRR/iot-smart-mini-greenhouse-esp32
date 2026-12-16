@@ -34,6 +34,23 @@ module.exports = async function handler(req, res) {
     changed = true;
   }
 
+  const calibRoofRaw = readParam(req, "calibRoof");
+  const calibRoofAction = calibRoofRaw ? calibRoofRaw.trim().toLowerCase() : null;
+  if (calibRoofAction === "closed" || calibRoofAction === "open" || calibRoofAction === "reset") {
+    if (calibRoofAction === "closed") {
+      state.actuators.roofClosedDeg = state.actuators.roofDeg ?? 60;
+    } else if (calibRoofAction === "open") {
+      state.actuators.roofOpenDeg = state.actuators.roofDeg ?? 0;
+    } else {
+      state.actuators.roofClosedDeg = 60;
+      state.actuators.roofOpenDeg = 0;
+    }
+    const isRoofOpen = (state.actuators.roofDeg ?? state.actuators.roofClosedDeg) !== state.actuators.roofClosedDeg;
+    state.actuators.roofOpen = isRoofOpen;
+    state.actuators.fan = isRoofOpen;
+    changed = true;
+  }
+
   const profileRaw = readParam(req, "profile");
   const profileKey = profileRaw ? profileRaw.trim().toUpperCase() : null;
   if (profileKey && PRESETS[profileKey]) {
@@ -121,6 +138,7 @@ module.exports = async function handler(req, res) {
       maxLightHours: state.thresholds.maxLightHours,
       ...(calibAction ? { calibSoil: calibAction } : {}),
       ...(calibTankAction ? { calibTank: calibTankAction } : {}),
+      ...(calibRoofAction ? { calibRoof: calibRoofAction } : {}),
     };
     await saveState(state);
   }
