@@ -49,7 +49,7 @@ module.exports = async function handler(req, res) {
         state.actuators.roofAuto = false;
         state.actuators.fan = val;
         state.actuators.roofOpen = val;
-        state.actuators.roofDeg = val ? 90 : 0;
+        state.actuators.roofDeg = val ? 150 : 60;
       }
     }
   }
@@ -58,13 +58,13 @@ module.exports = async function handler(req, res) {
   if (roofDegRaw !== null) {
     const parsedDeg = Number.parseInt(roofDegRaw, 10);
     if (Number.isFinite(parsedDeg)) {
-      const deg = Math.max(0, Math.min(90, parsedDeg));
+      const deg = Math.max(60, Math.min(150, parsedDeg));
       state.mode = "MANUAL";
       cmd.mode = "MANUAL";
       state.actuators.roofAuto = false;
       state.actuators.roofDeg = deg;
-      state.actuators.roofOpen = deg > 0;
-      state.actuators.fan = deg > 0;
+      state.actuators.roofOpen = deg > 60;
+      state.actuators.fan = deg > 60;
       cmd.roofDeg = deg;
     }
   }

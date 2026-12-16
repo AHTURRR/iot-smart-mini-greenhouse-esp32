@@ -84,7 +84,7 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 //   - Kabel VCC  -> pin 5V (atau 3V3 jika modul resistif LM393 tanpa regulator 3.3V)
 //   - Kabel AOUT -> pin 34 (GPIO 34 / ADC1_CH6 - aman dipakai saat Wi-Fi aktif)
 //   - Kabel GND  -> pin GND
-//   - Kabel Servo SG90 terpisah di soket Servo (GPIO 23), ENABLE_SERVO = true (atap 0-90 deg)
+//   - Kabel Servo SG90 terpisah di soket Servo (GPIO 23), ENABLE_SERVO = true (atap 60-150 deg)
 // Mode B (Darurat - Potensiometer Onboard): ubah PIN_POT_SOIL ke 35, POT_INVERTED false,
 //   SOIL_ADC_DRY = 0, SOIL_ADC_WET = 4095
 #define PIN_POT_SOIL      34
@@ -124,11 +124,11 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define LED_ACTIVE_LOW          false // Ubah ke true jika LED onboard menyala pada logika LOW
 #define BUTTON_ACTIVE_LOW       true  // Ubah ke false jika tombol aktif ke 3.3V (bukan GND)
 #define LDR_INVERTED            false // Ubah ke true jika nilai LDR terbalik saat ditutup tangan
-#define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (0-90 deg)
-#define ROOF_CLOSED_DEG         0     // Sudut atap tertutup penuh (0 deg)
-#define ROOF_OPEN_DEG           90    // Sudut atap terbuka penuh saat suhu > maxTemp (90 deg)
+#define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (60-150 deg)
+#define ROOF_CLOSED_DEG         60    // Sudut atap tertutup penuh (60 deg)
+#define ROOF_OPEN_DEG           150   // Sudut atap terbuka penuh saat suhu > maxTemp (150 deg)
 #define ROOF_STEP_DEG           1     // Gerak perlahan default 1 derajat per langkah (AUTO & tombol)
-#define ROOF_STEP_INTERVAL_MS   20UL  // Jeda 20 ms per 1 deg (~1.8 detik untuk 0 <-> 90 deg)
+#define ROOF_STEP_INTERVAL_MS   20UL  // Jeda 20 ms per 1 deg (~1.8 detik untuk 60 <-> 150 deg)
 #define ROOF_HOLD_MS            450UL // Tahan sinyal LEDC 50 Hz 450 ms setelah sampai target, lalu detach
 
 // Deadband (Hysteresis) & Closed-Loop Pulse-Soak Irrigation (Anti-Chattering)
@@ -521,7 +521,7 @@ void updateOledDisplay() {
                        : (irrPhase == IRR_PULSING) ? "PLS"
                        : (irrPhase == IRR_SOAKING) ? "RSP"
                        : (pumpState ? "ON" : "OFF");
-  snprintf(line, sizeof(line), "P:%-3s G:%-3s R:%2d",
+  snprintf(line, sizeof(line), "P:%-3s G:%-3s R:%3d",
            pmpTag,
            growLightState ? "ON" : "OFF",
            roofTargetDeg);
@@ -1178,7 +1178,7 @@ void evaluateSystemLogic() {
     highTempLatched = false;
   }
 
-  // Atap Servo SG90 (GPIO 23) buka 90 deg otomatis saat suhu > maxTemp (selaras LED4 Biru)
+  // Atap Servo SG90 (GPIO 23) buka 150 deg otomatis saat suhu > maxTemp (selaras LED4 Biru)
   if (isAutoMode && roofAutoMode) {
     moveRoofServo(highTempLatched ? ROOF_OPEN_DEG : ROOF_CLOSED_DEG);
   }
