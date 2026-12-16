@@ -124,9 +124,9 @@ const char* CLOUD_API_KEY  = ""; // Opsional, samakan dengan env DEVICE_API_KEY 
 #define LED_ACTIVE_LOW          false // Ubah ke true jika LED onboard menyala pada logika LOW
 #define BUTTON_ACTIVE_LOW       true  // Ubah ke false jika tombol aktif ke 3.3V (bukan GND)
 #define LDR_INVERTED            false // Ubah ke true jika nilai LDR terbalik saat ditutup tangan
-#define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (45->165 deg = 0->120 deg UI)
-#define ROOF_CLOSED_DEG         45    // Posisi horn putih saat tutup = 45 deg hardware (tampil 0 deg di dashboard)
-#define ROOF_OPEN_DEG           165   // Posisi buka maksimal (+120 deg dari 45 deg = 165 deg, tampil 120 deg)
+#define ENABLE_SERVO            true  // Servo SG90 (GPIO 23) penggerak atap mini greenhouse (165->45 deg = 0->120 deg UI)
+#define ROOF_CLOSED_DEG         165   // Posisi tutup = 165 deg hardware (tampil 0 deg di dashboard)
+#define ROOF_OPEN_DEG           45    // Posisi buka maksimal = 45 deg hardware (gerak berbalik -120 deg, tampil 120 deg)
 #define ROOF_STEP_DEG           1     // Gerak perlahan default 1 derajat per langkah (AUTO & tombol)
 #define ROOF_STEP_INTERVAL_MS   20UL  // Jeda 20 ms per 1 deg (~2.4 detik penuh)
 #define ROOF_HOLD_MS            700UL // Tahan sinyal LEDC 50 Hz 700 ms setelah sampai target, lalu detach
@@ -526,7 +526,7 @@ void updateOledDisplay() {
   snprintf(line, sizeof(line), "P:%-3s G:%-3s R:%3d",
            pmpTag,
            growLightState ? "ON" : "OFF",
-           constrain(roofTargetDeg - ROOF_CLOSED_DEG, 0, 120));
+           constrain(ROOF_CLOSED_DEG - roofTargetDeg, 0, 120));
   oledDrawTextLine(6, line);
 
   snprintf(line, sizeof(line), "%-6s|%-4.4s|AP:%u",
